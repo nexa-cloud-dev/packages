@@ -27,20 +27,22 @@ jobs:
       - name: Stage the packages
         run: |
           failed=0
-          for p in sdk admin react-native cli; do
+          for p in admin react-native cli sdk; do
             v=$(node -p "require('./build/npm/$p/package.json').version")
             # Published before: a retry is only for the others.
             if [ "$(npm view "@nexa-cloud/$p@$v" version 2>/dev/null)" = "$v" ]; then
               echo "::notice title=$p::$v is on npm already"
               continue
             fi
-            if (cd "build/npm/$p" && npm stage publish) > out.txt 2>&1; then
+            if (cd "build/npm/$p" && npm stage publish --loglevel verbose) > out.txt 2>&1; then
               echo "::notice title=$p::$(grep '^+' out.txt)"
+            elif grep -q 'Cannot stage previously published version' out.txt; then
+              echo "::notice title=$p::$v is on npm already"
             else
               failed=1
               # The reason, visible without opening the log.
-              echo "::error title=$p::$(grep 'npm error' out.txt | grep -v 'complete log' | head -12 | tr '\n' ' ')"
+              echo "::error title=$p::$(grep -E 'npm error|npm verbose oidc' out.txt | grep -v 'complete log' | head -12 | tr '\n' ' ')"
             fi
-            cat out.txt
+            grep -v '^npm verbose' out.txt || true
           done
           exit $failed
