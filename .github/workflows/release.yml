@@ -22,5 +22,19 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: The tag must be the version
-        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./build/npm/sdk/package.json').version")"
-      - run: for p in sdk admin react-native cli; do (cd "build/npm/$p" && npm stage publish); done
+        # v1.2.3, or v1.2.3-retry1 to run it once more
+        run: test "${GITHUB_REF_NAME%-retry*}" = "v$(node -p "require('./build/npm/sdk/package.json').version")"
+      - name: Stage the packages
+        run: |
+          failed=0
+          for p in sdk admin react-native cli; do
+            if (cd "build/npm/$p" && npm stage publish) > out.txt 2>&1; then
+              echo "::notice title=$p::$(grep '^+' out.txt)"
+            else
+              failed=1
+              # The reason, visible without opening the log.
+              echo "::error title=$p::$(grep 'npm error' out.txt | grep -v 'complete log' | head -12 | tr '\n' ' ')"
+            fi
+            cat out.txt
+          done
+          exit $failed
