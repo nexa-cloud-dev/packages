@@ -32,6 +32,18 @@ button.onclick = () => auth.signInWithGoogle();
 
 `linkWithGoogle()` links a Google account to the user who is signed in. [How it works](https://nexaid.nexasoft.co.in/docs/sign-in-with-google)
 
+## Files
+
+```ts
+const files = getStorage(app);
+const { file } = await files.upload(`user/${uid}/photo.png`, input.files[0], 'image/png', { album: 'Goa' });
+await files.updateMetadata(file.id, { metadata: { album: 'Kerala' } }); // takes the place of all your own fields
+await files.delete(file.id);
+```
+
+Folders, your own fields, `updateMetadata` and `delete` need [storage rules made for Firebase](https://nexaid.nexasoft.co.in/docs/rules)
+(`service firebase.storage`), because only they can say who may change or delete a file.
+
 ## Your API key
 
 The key names your project; it is not a secret. Restrict it to your app in Console > Credentials, and protect your data with

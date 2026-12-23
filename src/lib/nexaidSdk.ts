@@ -1396,38 +1396,50 @@ export function getPerformance(app: NexaidAppInstance) {
   };
 }
 
+/** A stored file. `metadata` holds your own fields. */
+export interface StoredFile { id: string; name: string; path: string; sizeBytes: number; contentType: string; previewUrl: string; updatedAt: string; metadata?: Record<string, string> }
+/** What `updateMetadata` changes. What you leave out stays; `metadata` takes the place of all your own fields. */
+export interface FileChange { metadata?: Record<string, string>; contentType?: string }
+
+/**
+ * Folders, `metadata`, `updateMetadata` and `delete` need storage rules made for Firebase (`service firebase.storage`);
+ * with other rules the server refuses a change with FIREBASE_STORAGE_RULES_NEEDED.
+ */
 export function getStorage(app: NexaidAppInstance) {
   return {
-    list: () =>
-      app.request<{
-        files: Array<{ id: string; name: string; path: string; sizeBytes: number; previewUrl: string }>;
-      }>('/storage'),
-    uploadText: (name: string, textContent: string, contentType = 'text/plain') => {
+    /** The files the user may see, or only those in a folder, such as `user/abc`. */
+    list: (folder?: string) => app.request<{ files: StoredFile[] }>(`/storage${folder ? `?prefix=${encodeURIComponent(folder)}` : ''}`),
+    uploadText: (name: string, textContent: string, contentType = 'text/plain', metadata?: Record<string, string>) => {
       const bytes = new TextEncoder().encode(textContent);
       let bin = '';
       bytes.forEach((b) => {
         bin += String.fromCharCode(b);
       });
-      return app.request<{ file: { id: string; name: string; previewUrl: string } }>('/storage', {
+      return app.request<{ file: StoredFile }>('/storage', {
         method: 'POST',
         body: JSON.stringify({
           name,
           contentType,
           contentBase64: btoa(bin),
+          metadata,
         }),
       });
     },
     /** A File, a Blob or bytes. */
-    upload: async (name: string, content: Blob | ArrayBuffer | Uint8Array<ArrayBuffer>, contentType?: string) => {
+    upload: async (name: string, content: Blob | ArrayBuffer | Uint8Array<ArrayBuffer>, contentType?: string, metadata?: Record<string, string>) => {
       const blob = content instanceof Blob ? content : new Blob([content]);
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return app.request<{ file: { id: string; name: string; previewUrl: string } }>('/storage', {
+      return app.request<{ file: StoredFile }>('/storage', {
         method: 'POST',
-        body: JSON.stringify({ name, contentType: contentType || blob.type || 'application/octet-stream', contentBase64: btoa(bin) }),
+        body: JSON.stringify({ name, contentType: contentType || blob.type || 'application/octet-stream', contentBase64: btoa(bin), metadata }),
       });
     },
+    /** Changes the content type or your own fields of a file. */
+    updateMetadata: (fileId: string, change: FileChange) =>
+      app.request<{ file: StoredFile }>(`/storage/${encodeURIComponent(fileId)}`, { method: 'PATCH', body: JSON.stringify(change) }),
+    delete: (fileId: string) => app.request<{ deleted: boolean }>(`/storage/${encodeURIComponent(fileId)}`, { method: 'DELETE' }),
     /** An address that opens the file for a while, without signing in. */
     getDownloadUrl: (fileId: string, expiresInSec = 900) =>
       app.request<{ signedUrl: string; expiresAt: string }>(`/storage/${encodeURIComponent(fileId)}/signed-url?expiresInSec=${expiresInSec}`),
@@ -1680,7 +1692,9 @@ export class NexaID {
     const st = getStorage(this.app);
     return {
       bucket: () => ({
-        list: () => st.list(),
+        list: (folder?: string) => st.list(folder),
+        updateMetadata: st.updateMetadata,
+        delete: st.delete,
         uploadText: (name: string, content: string, contentType?: string) =>
           st.uploadText(name, content, contentType),
       }),

@@ -60,6 +60,9 @@ function isTransientError(err: unknown): boolean {
 }
 
 /** An answer of the server that says no. `status` is the HTTP status. */
+/** A stored file. `metadata` holds your own fields. */
+export interface StoredFile { id: string; name: string; path: string; sizeBytes: number; contentType: string; updatedAt: string; metadata?: Record<string, string> }
+
 export class NexaIdError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
@@ -360,11 +363,22 @@ export class NexaIdReactNativeClient {
   mergeRealtime(patch: Record<string, unknown>) {
     return this.request<{ data: Record<string, unknown> }>('/rtdb', { method: 'PUT', body: JSON.stringify(patch) });
   }
-  listFiles() {
-    return this.request<{ files: Array<{ id: string; name: string; sizeBytes: number }> }>('/storage');
+  /** The files the user may see, or only those in a folder, such as `user/abc`. */
+  listFiles(folder?: string) {
+    return this.request<{ files: StoredFile[] }>(`/storage${folder ? `?prefix=${encodeURIComponent(folder)}` : ''}`);
   }
-  uploadBase64(name: string, contentBase64: string, contentType = 'application/octet-stream') {
-    return this.request<{ file: { id: string; name: string } }>('/storage', { method: 'POST', body: JSON.stringify({ name, contentBase64, contentType }) });
+  uploadBase64(name: string, contentBase64: string, contentType = 'application/octet-stream', metadata?: Record<string, string>) {
+    return this.request<{ file: StoredFile }>('/storage', { method: 'POST', body: JSON.stringify({ name, contentBase64, contentType, metadata }) });
+  }
+  /**
+   * Changes the content type or your own fields of a file. What you leave out stays; `metadata` takes the place of all your
+   * own fields. This and `deleteFile` need storage rules made for Firebase (`service firebase.storage`).
+   */
+  updateFileMetadata(fileId: string, change: { metadata?: Record<string, string>; contentType?: string }) {
+    return this.request<{ file: StoredFile }>(`/storage/${encodeURIComponent(fileId)}`, { method: 'PATCH', body: JSON.stringify(change) });
+  }
+  deleteFile(fileId: string) {
+    return this.request<{ deleted: boolean }>(`/storage/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
   }
   getDownloadUrl(fileId: string) {
     return this.request<{ signedUrl: string; expiresAt: string }>(`/storage/${encodeURIComponent(fileId)}/signed-url`);

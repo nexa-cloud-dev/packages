@@ -1,5 +1,5 @@
 // What the npm packages have in common. All are published together with one version.
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 /** The public repository the packages are built from, such as https://github.com/<account>/<name>. npm compares it letter by letter. */
 export const repository = () => {

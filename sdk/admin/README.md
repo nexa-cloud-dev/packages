@@ -22,6 +22,8 @@ batch.set('invoices', 'inv-1', { uid: user.uid, paid: true });
 await batch.commit();
 ```
 
+`admin.storage()` has `list`, `upload`, `getDownloadUrl`, `updateMetadata` and `delete`.
+
 Without `credential`, the file named by the variable `NEXAID_SERVICE_ACCOUNT` is read. With `NEXAID_EMULATOR_HOST`
 (for example `127.0.0.1:4700`) everything goes to the local emulator.
 

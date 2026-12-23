@@ -177,7 +177,7 @@ export function initializeAdminApp(config: AdminAppConfig = {}) {
     }),
 
     storage: () => ({
-      list: () => adminRequest<{ files: Array<{ id: string; name: string; path: string; contentType: string; sizeBytes: number }> }>('/storage'),
+      list: () => adminRequest<{ files: Array<{ id: string; name: string; path: string; contentType: string; sizeBytes: number; metadata?: Record<string, string> }> }>('/storage'),
       upload: (name: string, content: Uint8Array | string, contentType = 'application/octet-stream') =>
         adminRequest<{ file: { id: string; name: string } }>('/storage', {
           method: 'POST',
@@ -185,6 +185,9 @@ export function initializeAdminApp(config: AdminAppConfig = {}) {
         }),
       getDownloadUrl: (fileId: string) => adminRequest<{ signedUrl: string; expiresAt: string }>(`/storage/${encodeURIComponent(fileId)}/signed-url`)
         .then((r) => ({ ...r, signedUrl: new URL(r.signedUrl, baseUrl).href })),
+      /** What you leave out stays; `metadata` takes the place of all custom fields. */
+      updateMetadata: (fileId: string, change: { metadata?: Record<string, string>; contentType?: string }) =>
+        adminRequest<{ file: { id: string; name: string; contentType: string; metadata?: Record<string, string> } }>(`/storage/${encodeURIComponent(fileId)}`, { method: 'PATCH', body: JSON.stringify(change) }),
       delete: (fileId: string) => adminRequest<{ deleted: boolean }>(`/storage/${encodeURIComponent(fileId)}`, { method: 'DELETE' }),
     }),
 

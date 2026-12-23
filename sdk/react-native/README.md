@@ -37,6 +37,17 @@ await Linking.openURL(start.url);
 
 [How it works](https://nexaid.nexasoft.co.in/docs/sign-in-with-google)
 
+## Files
+
+```ts
+const { file } = await nexaid.uploadBase64(`user/${uid}/photo.png`, base64, 'image/png', { album: 'Goa' });
+await nexaid.updateFileMetadata(file.id, { metadata: { album: 'Kerala' } }); // takes the place of all your own fields
+await nexaid.deleteFile(file.id);
+```
+
+Folders, your own fields, changing and deleting need [storage rules made for Firebase](https://nexaid.nexasoft.co.in/docs/rules)
+(`service firebase.storage`).
+
 ## Your API key
 
 The key names your project; it is not a secret. Restrict it to your app in Console > Credentials, and protect your data with
