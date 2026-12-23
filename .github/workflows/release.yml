@@ -28,6 +28,12 @@ jobs:
         run: |
           failed=0
           for p in sdk admin react-native cli; do
+            v=$(node -p "require('./build/npm/$p/package.json').version")
+            # Published before: a retry is only for the others.
+            if [ "$(npm view "@nexa-cloud/$p@$v" version 2>/dev/null)" = "$v" ]; then
+              echo "::notice title=$p::$v is on npm already"
+              continue
+            fi
             if (cd "build/npm/$p" && npm stage publish) > out.txt 2>&1; then
               echo "::notice title=$p::$(grep '^+' out.txt)"
             else
