@@ -24,6 +24,26 @@ jobs:
       - name: The tag must be the version
         # v1.2.3, or v1.2.3-retry1 to run it once more
         run: test "${GITHUB_REF_NAME%-retry*}" = "v$(node -p "require('./build/npm/sdk/package.json').version")"
+      - name: Does npm accept this workflow for each package?
+        # Shows npm's answer only, never a token.
+        run: |
+          cat > "$RUNNER_TEMP/ask.mjs" <<'EOF'
+          const get = async () => {
+            const url = `${process.env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org`;
+            const r = await fetch(url, { headers: { Authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` } });
+            return (await r.json()).value;
+          };
+          const c = JSON.parse(Buffer.from((await get()).split('.')[1], 'base64url'));
+          console.log(`::notice title=identity::${c.repository} | ${c.workflow_ref} | environment ${c.environment}`);
+          for (const p of ['sdk', 'admin', 'react-native', 'cli']) {
+            const r = await fetch(`https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@nexa-cloud%2f${p}`, {
+              method: 'POST', headers: { Authorization: `Bearer ${await get()}` },
+            });
+            const b = await r.json().catch(() => ({}));
+            console.log(`::notice title=${p}::${r.status} ${r.ok ? 'accepted' : b.message}`);
+          }
+          EOF
+          node "$RUNNER_TEMP/ask.mjs"
       - name: Stage the packages
         run: |
           failed=0
