@@ -84,7 +84,7 @@ function readToken(token: string): { iat: number; exp: number } | null {
     return null;
   }
 }
-const NO_TOKEN_NEEDED = /^\/auth\/(refresh|sign|forgot|reset|verify|resend|send-otp|nexa\/)/;
+const NO_TOKEN_NEEDED = /^\/auth\/(refresh|sign|forgot|reset|verify|resend|send-otp|nexa\/|google\/)/;
 
 /** Keep it until the app is opened again with the answer. */
 export interface NexaSignInStart {
@@ -288,20 +288,33 @@ export class NexaIdReactNativeClient {
    * finishNexaSignIn. `redirectUri` starts with your package name or bundle id: com.example.app://nexa
    * With `link` the Nexa account is linked to the user who is signed in now.
    */
-  async beginNexaSignIn(redirectUri: string, link = false): Promise<NexaSignInStart> {
+  beginNexaSignIn(redirectUri: string, link = false): Promise<NexaSignInStart> {
+    return this.beginOutside('nexa', redirectUri, link);
+  }
+  finishNexaSignIn(callbackUrl: string, start: NexaSignInStart) {
+    return this.finishOutside('nexa', callbackUrl, start);
+  }
+  /** The same with a Google account: com.example.app://google */
+  beginGoogleSignIn(redirectUri: string, link = false): Promise<NexaSignInStart> {
+    return this.beginOutside('google', redirectUri, link);
+  }
+  finishGoogleSignIn(callbackUrl: string, start: NexaSignInStart) {
+    return this.finishOutside('google', callbackUrl, start);
+  }
+  private async beginOutside(way: 'nexa' | 'google', redirectUri: string, link: boolean): Promise<NexaSignInStart> {
     if (link) await this.renewIfNeeded();
-    const s = await this.request<NexaSignInStart>('/auth/nexa/begin', { method: 'POST', body: JSON.stringify({ redirectUri, link }) });
+    const s = await this.request<NexaSignInStart>(`/auth/${way}/begin`, { method: 'POST', body: JSON.stringify({ redirectUri, link }) });
     return { url: s.url, state: s.state, verifier: s.verifier, link };
   }
-  async finishNexaSignIn(callbackUrl: string, start: NexaSignInStart) {
+  private async finishOutside(way: 'nexa' | 'google', callbackUrl: string, start: NexaSignInStart) {
     // React Native has no complete URL class.
     const value = (name: string) => decodeURIComponent(new RegExp(`[?&]${name}=([^&#]*)`).exec(callbackUrl)?.[1] || '');
-    if (value('nexa_state') !== start.state) throw new Error('This is not the sign-in that was started');
-    if (!value('nexa_code')) throw new Error(value('nexa_error') || 'SIGN_IN_FAILED');
+    if (value(`${way}_state`) !== start.state) throw new Error('This is not the sign-in that was started');
+    if (!value(`${way}_code`)) throw new Error(value(`${way}_error`) || 'SIGN_IN_FAILED');
     if (start.link) await this.renewIfNeeded();
-    const res = await this.request<{ uid: string; idToken?: string; refreshToken?: string; linked?: boolean; isNewUser?: boolean }>('/auth/nexa/finish', {
+    const res = await this.request<{ uid: string; idToken?: string; refreshToken?: string; linked?: boolean; isNewUser?: boolean }>(`/auth/${way}/finish`, {
       method: 'POST',
-      body: JSON.stringify({ code: value('nexa_code'), verifier: start.verifier }),
+      body: JSON.stringify({ code: value(`${way}_code`), verifier: start.verifier }),
     });
     if (res.idToken) this.setTokens(res.idToken, res.refreshToken || null, true);
     return res;

@@ -40,9 +40,11 @@ export interface AuthUser {
   photoUrl?: string;
   phoneNumber?: string;
   phoneVerified?: boolean;
-  provider: 'password' | 'passkey' | 'github' | 'nexa' | 'phone' | 'anonymous';
+  provider: 'password' | 'passkey' | 'github' | 'nexa' | 'google' | 'phone' | 'anonymous';
   /** Set when Nexa is linked: an id of the person's NEXA ID that is different in every project. */
   nexaId?: string;
+  /** The same for Google. */
+  googleId?: string;
   status?: AuthUserStatus;
   disabled: boolean;
   emailVerified: boolean;

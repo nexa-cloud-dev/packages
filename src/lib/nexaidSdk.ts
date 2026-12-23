@@ -415,14 +415,39 @@ export function initializeApp(config: NexaidSdkConfig): NexaidAppInstance {
   };
 }
 
-async function startNexa(app: Parameters<typeof getAuth>[0], redirectUri: string | undefined, link: boolean): Promise<void> {
-  if (typeof window === 'undefined') throw new Error('Sign in with Nexa works in a browser');
-  const start = await app.request<{ url: string; state: string; verifier: string }>('/auth/nexa/begin', {
+type OutsideWay = 'nexa' | 'google';
+type OutsideResult = (Partial<NexaidAuthResult> & { linked?: boolean }) | { error: string } | null;
+
+async function startOutside(app: Parameters<typeof getAuth>[0], way: OutsideWay, redirectUri: string | undefined, link: boolean): Promise<void> {
+  if (typeof window === 'undefined') throw new Error(`Sign in with ${way === 'google' ? 'Google' : 'Nexa'} works in a browser`);
+  const start = await app.request<{ url: string; state: string; verifier: string }>(`/auth/${way}/begin`, {
     method: 'POST',
     body: JSON.stringify({ redirectUri: redirectUri || window.location.href.split('#')[0], link }),
   });
-  window.sessionStorage.setItem(`nexaid_nexa_${app.config.projectId}`, JSON.stringify({ state: start.state, verifier: start.verifier, link }));
+  window.sessionStorage.setItem(`nexaid_${way}_${app.config.projectId}`, JSON.stringify({ state: start.state, verifier: start.verifier, link }));
   window.location.assign(start.url);
+}
+
+async function finishOutside(app: Parameters<typeof getAuth>[0], way: OutsideWay): Promise<OutsideResult> {
+  if (typeof window === 'undefined') return null;
+  const here = new URL(window.location.href);
+  const [code, state, error] = [`${way}_code`, `${way}_state`, `${way}_error`].map((k) => here.searchParams.get(k));
+  if (!state || (!code && !error)) return null;
+  for (const k of [`${way}_code`, `${way}_state`, `${way}_error`]) here.searchParams.delete(k);
+  window.history.replaceState(null, '', here.toString());
+  const key = `nexaid_${way}_${app.config.projectId}`;
+  const start = JSON.parse(window.sessionStorage.getItem(key) || 'null') as { state: string; verifier: string; link: boolean } | null;
+  window.sessionStorage.removeItem(key);
+  if (!start || start.state !== state) return { error: 'SIGN_IN_EXPIRED' };
+  if (!code) return { error: error || 'SIGN_IN_FAILED' };
+  try {
+    const res = await app.request<Partial<NexaidAuthResult> & { linked?: boolean }>(`/auth/${way}/finish`, { method: 'POST', body: JSON.stringify({ code, verifier: start.verifier }) });
+    if (res.idToken) app.setIdToken(res.idToken);
+    if (res.refreshToken) app.setRefreshToken(res.refreshToken);
+    return res;
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'SIGN_IN_FAILED' };
+  }
 }
 
 export function getAuth(app: NexaidAppInstance) {
@@ -643,31 +668,17 @@ export function getAuth(app: NexaidAppInstance) {
      * Sign in with a Nexa account. Opens the Nexa page; afterwards the person returns to `redirectUri` (default: this
      * page), whose domain must be in the project's Authorized Domains. Call `completeNexaSignIn()` there.
      */
-    signInWithNexa: (redirectUri?: string) => startNexa(app, redirectUri, false),
+    signInWithNexa: (redirectUri?: string) => startOutside(app, 'nexa', redirectUri, false),
     /** Links a Nexa account to the user who is signed in now. Finish with `completeNexaSignIn()` as well. */
-    linkWithNexa: (redirectUri?: string) => startNexa(app, redirectUri, true),
+    linkWithNexa: (redirectUri?: string) => startOutside(app, 'nexa', redirectUri, true),
     /** Finishes what `signInWithNexa()` started. Null when this page was opened normally. */
-    completeNexaSignIn: async (): Promise<(Partial<NexaidAuthResult> & { linked?: boolean }) | { error: string } | null> => {
-      if (typeof window === 'undefined') return null;
-      const here = new URL(window.location.href);
-      const [code, state, error] = ['nexa_code', 'nexa_state', 'nexa_error'].map((k) => here.searchParams.get(k));
-      if (!state || (!code && !error)) return null;
-      for (const k of ['nexa_code', 'nexa_state', 'nexa_error']) here.searchParams.delete(k);
-      window.history.replaceState(null, '', here.toString());
-      const key = `nexaid_nexa_${app.config.projectId}`;
-      const start = JSON.parse(window.sessionStorage.getItem(key) || 'null') as { state: string; verifier: string; link: boolean } | null;
-      window.sessionStorage.removeItem(key);
-      if (!start || start.state !== state) return { error: 'SIGN_IN_EXPIRED' };
-      if (!code) return { error: error || 'SIGN_IN_FAILED' };
-      try {
-        const res = await app.request<Partial<NexaidAuthResult> & { linked?: boolean }>('/auth/nexa/finish', { method: 'POST', body: JSON.stringify({ code, verifier: start.verifier }) });
-        if (res.idToken) app.setIdToken(res.idToken);
-        if (res.refreshToken) app.setRefreshToken(res.refreshToken);
-        return res;
-      } catch (err) {
-        return { error: err instanceof Error ? err.message : 'SIGN_IN_FAILED' };
-      }
-    },
+    completeNexaSignIn: (): Promise<OutsideResult> => finishOutside(app, 'nexa'),
+    /** Sign in with a Google account, in the same three steps as with Nexa. */
+    signInWithGoogle: (redirectUri?: string) => startOutside(app, 'google', redirectUri, false),
+    /** Links a Google account to the user who is signed in now. Finish with `completeGoogleSignIn()` as well. */
+    linkWithGoogle: (redirectUri?: string) => startOutside(app, 'google', redirectUri, true),
+    /** Finishes what `signInWithGoogle()` started. Null when this page was opened normally. */
+    completeGoogleSignIn: (): Promise<OutsideResult> => finishOutside(app, 'google'),
 
     /** Reads the session GitHub sign-in left in the URL fragment, stores it, and cleans the URL. */
     completeRedirectSignIn: (): { uid: string; provider: string } | { error: string } | null => {

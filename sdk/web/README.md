@@ -20,6 +20,18 @@ Pages on localhost and your sites on Nexa Hosting work right away. Add other web
 ID tokens are renewed by themselves. To keep users signed in after a reload, store the tokens with
 `app.onTokenRefresh(...)` and give them back with `app.setIdToken()` and `app.setRefreshToken()`.
 
+## Sign in with Google
+
+Switch Google on in the console under Authentication. You need no client ID.
+
+```ts
+const auth = getAuth(app);
+const result = await auth.completeGoogleSignIn(); // on every page load; null when nobody just came back
+button.onclick = () => auth.signInWithGoogle();
+```
+
+`linkWithGoogle()` links a Google account to the user who is signed in. [How it works](https://nexaid.nexasoft.co.in/docs/sign-in-with-google)
+
 ## Your API key
 
 The key names your project; it is not a secret. Restrict it to your app in Console > Credentials, and protect your data with
@@ -28,7 +40,7 @@ security rules. Never put a service account key into an app.
 ## Not available yet
 
 - The local emulator.
-- Google and Apple sign-in. Available: e-mail and password, phone code, anonymous, passkeys and GitHub.
+- Apple sign-in. Available: e-mail and password, phone code, anonymous, passkeys, GitHub, Google and Nexa.
 
 ## Made for India
 

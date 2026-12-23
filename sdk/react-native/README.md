@@ -24,7 +24,18 @@ const stop = nexaid.onSnapshot('posts', (snap) => console.log(snap.docs), { onEr
 Without a connection, `setDoc` is stored on the phone and sent later (`flushOfflineQueue()`, or by itself with `netInfo`),
 and `runQuery` without conditions answers from the last result.
 
-Local emulator: `baseUrl: 'http://127.0.0.1:4700'`, on an Android emulator `http://10.0.2.2:4700`.
+## Sign in with Google
+
+Switch Google on in the console under Authentication, and register your app in the project. The return address starts with
+its package name or bundle id, in small letters and with `-` for `_`.
+
+```ts
+const start = await nexaid.beginGoogleSignIn('com.example.app://google');
+Linking.addEventListener('url', ({ url }) => nexaid.finishGoogleSignIn(url, start).catch(console.error));
+await Linking.openURL(start.url);
+```
+
+[How it works](https://nexaid.nexasoft.co.in/docs/sign-in-with-google)
 
 ## Your API key
 
@@ -35,7 +46,8 @@ security rules. Never put a service account key into an app.
 
 - Push messages to Android and iOS apps. Browsers only.
 - Storing data while offline: other writes than `setDoc`.
-- Google and Apple sign-in. Available: e-mail and password, phone code, anonymous, and for the web also passkeys and GitHub.
+- The local emulator.
+- Apple sign-in. Available: e-mail and password, phone code, anonymous, Google and Nexa, and for the web also passkeys and GitHub.
 
 ## Made for India
 
