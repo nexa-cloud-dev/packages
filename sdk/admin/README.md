@@ -27,10 +27,28 @@ await batch.commit();
 Without `credential`, the file named by the variable `NEXAID_SERVICE_ACCOUNT` is read. With `NEXAID_EMULATOR_HOST`
 (for example `127.0.0.1:4700`) everything goes to the local emulator.
 
-Available: `auth()`, `firestore()`, `realtime()`, `storage()`, `remoteConfig()`, `messaging()` (browsers only), `functions()`, `hosting()`,
+Available: `auth()`, `firestore()`, `realtime()`, `storage()`, `remoteConfig()`, `messaging()`, `functions()`, `hosting()`,
 `payments()`, `messages()`, `invoices()`, `privacy()`.
 
-Not available yet: live listeners, and messages to Android and iOS apps.
+## Push messages
+
+```ts
+const push = admin.messaging();
+const { message } = await push.sendToAndroid({
+  to: { uid: user.uid }, // or uids, deviceId, deviceIds, topic
+  title: 'New video', body: 'Watch it now', link: 'myapp://video/42', requestId: 'video-42',
+});
+const { message: now, results } = await push.getMessage(message.id); // accepted, failed, invalidTokens, opened
+```
+
+`accepted` means that Firebase took the message, not that a person saw it. With the same `requestId` nothing is sent twice.
+`dryRun: true` only checks. There are also `cancelMessage`, `listFailed`, `retryMessage`, `registerDevice`, `listDevices`,
+`removeDevice`, `removeDevicesOf`, `subscribeToTopics` and `listTopics`. `send()` is for browsers.
+Connect your Firebase project in the console first: [how it works](https://nexaid.nexasoft.co.in/docs/push).
+
+Errors: `error.message` is the code, `error.detail` says it in words, `error.status` is the HTTP status.
+
+Not available yet: live listeners, and messages to iOS apps.
 
 ## License
 

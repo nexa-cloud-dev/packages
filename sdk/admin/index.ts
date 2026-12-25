@@ -51,6 +51,55 @@ export function createServiceAccountJwtAssertion(cred: ServiceAccountCredentials
   return `${header}.${payload}.${b64url(signature)}`;
 }
 
+/** Exactly one of the first five says who gets it. `packageName` narrows it to one of your apps. */
+export interface AndroidTarget { uid?: string; uids?: string[]; deviceId?: string; deviceIds?: string[]; topic?: string; packageName?: string }
+export interface AndroidMessage {
+  to: AndroidTarget;
+  title?: string;
+  body?: string;
+  /** An https address, 1 MB at most. */
+  image?: string;
+  /** Texts for your app. Without title and body the app gets only the data and shows nothing by itself. */
+  data?: Record<string, string>;
+  /** https://… or the scheme of your app. It arrives as the extra nexa_link. */
+  link?: string;
+  channelId?: string;
+  /** Of messages with the same key a phone that was offline gets only the newest. */
+  collapseKey?: string;
+  priority?: 'high' | 'normal';
+  /** How long Firebase keeps trying, 0 to 2419200. Without it: 4 weeks. */
+  ttlSeconds?: number;
+  /** With its time zone, such as 2027-01-15T09:00:00+05:30. Up to 30 days ahead. */
+  sendAt?: string;
+  /** Your own ID for this message, so that a retry sends nothing twice. */
+  requestId?: string;
+}
+export interface AndroidMessageStatus {
+  id: string;
+  status: 'scheduled' | 'sending' | 'done' | 'cancelled' | 'failed';
+  to: { kind: 'user' | 'device' | 'topic'; count: number; topic?: string; packageName?: string };
+  title: string | null;
+  devices: number;
+  /** Firebase took the message. That does not prove that a person saw it. */
+  accepted: number;
+  failed: number;
+  /** The app was removed or the person signed out. These devices are forgotten. */
+  invalidTokens: number;
+  waiting: number;
+  /** Only what your app reports. */
+  opened: number;
+  /** The same as `accepted`, for old programs. */
+  delivered: number;
+  reason?: string;
+  sendAt: string;
+  createdAt: string;
+  finishedAt: string | null;
+  createdBy: string;
+}
+export interface AndroidDeviceResult { deviceId: string; result: 'waiting' | 'accepted' | 'failed' | 'invalid_token'; attempts: number; code?: string; opened: boolean }
+export interface AndroidDryRun { dryRun: true; devices: number; firebase: { ok: boolean; code?: string; detail?: string; checkedWith: string } }
+export interface AndroidDevice { id: string; uid: string; platform: 'android'; packageName: string; language: string | null; appVersion: string | null; topics: string[]; createdAt: string; lastSeenAt: string }
+
 /**
  * Official NexaID Server-Side Admin SDK (Node.js / TypeScript).
  * Authenticates cryptographically using Ed25519 Service Account keypairs without
@@ -103,11 +152,17 @@ export function initializeAdminApp(config: AdminAppConfig = {}) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(
-        (data as { error?: { message?: string } })?.error?.message || `Admin SDK Error (${res.status})`
-      );
+      const error = (data as { error?: { message?: string; detail?: string } })?.error;
+      // `message` is the code, as always. `detail` says it in words, where the server does.
+      throw Object.assign(new Error(error?.message || `Admin SDK Error (${res.status})`), { status: res.status, ...(error?.detail ? { detail: error.detail } : {}) });
     }
     return data as T;
+  }
+
+  function sendToAndroid(message: AndroidMessage & { dryRun: true }): Promise<AndroidDryRun>;
+  function sendToAndroid(message: AndroidMessage & { dryRun?: false }): Promise<{ message: AndroidMessageStatus; duplicate: boolean }>;
+  function sendToAndroid(message: AndroidMessage & { dryRun?: boolean }): Promise<unknown> {
+    return adminRequest('/messaging/messages', { method: 'POST', body: JSON.stringify(message) });
   }
 
   return {
@@ -197,10 +252,41 @@ export function initializeAdminApp(config: AdminAppConfig = {}) {
       delete: (key: string) => adminRequest<{ deleted: boolean }>(`/remote-config/${encodeURIComponent(key)}`, { method: 'DELETE' }),
     }),
 
-    /** Push messages to browsers that subscribed. Messages to Android and iOS apps are not available yet. */
+    /** Push messages: `send` for browsers, everything else for Android apps. Messages to iOS apps are not available yet. */
     messaging: () => ({
+      /** Browsers only. `delivered` counts what the push services accepted. It does not prove that a person saw it. */
       send: (message: { title: string; body: string; topic?: string }) =>
         adminRequest<{ attempted: number; delivered: number }>('/messaging/send', { method: 'POST', body: JSON.stringify(message) }),
+
+      /** Android. With the same `requestId` a message is never sent a second time, however often you try. */
+      sendToAndroid: sendToAndroid,
+      /** The counts, and the result for each device (the first 1,000). */
+      getMessage: (messageId: string) => adminRequest<{ message: AndroidMessageStatus; results: AndroidDeviceResult[] }>(`/messaging/messages/${encodeURIComponent(messageId)}`),
+      listMessages: (before?: string) => adminRequest<{ messages: AndroidMessageStatus[]; next: string | null }>(`/messaging/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+      /** What was not handed to Firebase yet is not sent. */
+      cancelMessage: (messageId: string) => adminRequest<{ message: AndroidMessageStatus }>(`/messaging/messages/${encodeURIComponent(messageId)}/cancel`, { method: 'POST' }),
+      /** Devices that failed even after all retries. */
+      listFailed: () => adminRequest<{ failed: Array<{ messageId: string; title: string | null; deviceId: string; code: string; attempts: number; at: string; canRetry: boolean }> }>('/messaging/failed'),
+      /** Tries the failed devices of a message again. The others get nothing twice. */
+      retryMessage: (messageId: string) => adminRequest<{ retried: number; message: AndroidMessageStatus }>(`/messaging/messages/${encodeURIComponent(messageId)}/retry`, { method: 'POST' }),
+      /**
+       * Apps with NexaID sign-in register themselves. This is for a server that does it for them. For people who do not
+       * sign in with NexaID, `uid` is "ext:" and your own ID, such as ext:4711.
+       */
+      registerDevice: (device: { uid: string; token?: string; installationId?: string; packageName: string; language?: string; appVersion?: string; deviceId?: string }) =>
+        adminRequest<{ device: AndroidDevice }>('/messaging/devices', { method: 'POST', body: JSON.stringify(device) }),
+      listDevices: (uid: string) => adminRequest<{ devices: AndroidDevice[] }>(`/messaging/devices?uid=${encodeURIComponent(uid)}`),
+      removeDevice: (deviceId: string) => adminRequest<{ deleted: boolean }>(`/messaging/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }),
+      /** All devices of a person, for example when you delete the account. */
+      removeDevicesOf: (uid: string) => adminRequest<{ deleted: number }>(`/messaging/devices?uid=${encodeURIComponent(uid)}`, { method: 'DELETE' }),
+      /** For apps without NexaID sign-in, which tell your server that a person tapped the message. */
+      reportOpened: (messageId: string, deviceId: string) =>
+        adminRequest<{ counted: boolean }>(`/messaging/messages/${encodeURIComponent(messageId)}/opened`, { method: 'POST', body: JSON.stringify({ deviceId }) }),
+      subscribeToTopics: (deviceId: string, topics: string[]) =>
+        adminRequest<{ device: AndroidDevice }>(`/messaging/devices/${encodeURIComponent(deviceId)}/topics`, { method: 'POST', body: JSON.stringify({ topics }) }),
+      unsubscribeFromTopic: (deviceId: string, topic: string) =>
+        adminRequest<{ device: AndroidDevice }>(`/messaging/devices/${encodeURIComponent(deviceId)}/topics/${encodeURIComponent(topic)}`, { method: 'DELETE' }),
+      listTopics: () => adminRequest<{ topics: Array<{ topic: string; devices: number }> }>('/messaging/topics'),
     }),
 
     functions: () => ({

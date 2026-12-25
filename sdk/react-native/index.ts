@@ -99,6 +99,8 @@ export interface NexaSignInStart {
 
 export interface RnPaymentOrder { id: string; status: 'created' | 'paid' | 'partially_refunded' | 'refunded'; amount: number; refunded: number; lastError?: string; checkoutUrl?: string }
 
+export interface RnPushDevice { id: string; packageName: string; language: string | null; appVersion: string | null; topics: string[]; createdAt: string; lastSeenAt: string }
+
 export class NexaIdReactNativeClient {
   public readonly config: ReactNativeNexaConfig;
   private readonly storage: AsyncStorageLike;
@@ -329,6 +331,7 @@ export class NexaIdReactNativeClient {
     return this.request<{ user: Record<string, unknown>; claims: Record<string, unknown> }>('/auth/user');
   }
   async signOut(): Promise<void> {
+    await this.unregisterPushDevice().catch(() => {});
     try {
       if (this.idToken) await this.request('/auth/signout', { method: 'POST' });
     } catch {
@@ -598,6 +601,52 @@ export class NexaIdReactNativeClient {
       `/functions/${encodeURIComponent(name)}`,
       { method: 'POST', body: JSON.stringify({ payload: payload || {} }) }
     );
+  }
+
+  // --- Push messages (Android) ---------------------------------------------------------------------
+
+  private pushKey(): string {
+    return `nexaid:rn:push:${this.config.projectId}`;
+  }
+  private async pushDeviceId(): Promise<string> {
+    const id = await this.storage.getItem(this.pushKey());
+    if (!id) throw new Error('Call registerPushDevice first');
+    return id;
+  }
+  /**
+   * Call it after sign-in, at every start and whenever Firebase gives a new token. `token` is the FCM token, for example from
+   * @react-native-firebase/messaging or getDevicePushTokenAsync of expo-notifications. Messages to iOS apps are not available yet.
+   */
+  async registerPushDevice(device: { token?: string; installationId?: string; packageName?: string; language?: string; appVersion?: string }): Promise<RnPushDevice> {
+    const packageName = device.packageName || this.config.app?.androidPackage;
+    if (!packageName) throw new Error('Set app.androidPackage in the configuration, or send packageName');
+    const known = await this.storage.getItem(this.pushKey());
+    const { device: saved } = await this.request<{ device: RnPushDevice }>('/messaging/devices', { method: 'POST', body: JSON.stringify({ ...device, packageName, ...(known ? { deviceId: known } : {}) }) });
+    await this.storage.setItem(this.pushKey(), saved.id);
+    return saved;
+  }
+  /** signOut does this by itself. */
+  async unregisterPushDevice(): Promise<void> {
+    const id = await this.storage.getItem(this.pushKey());
+    if (!id) return;
+    await this.storage.removeItem(this.pushKey());
+    if (this.idToken) await this.request(`/messaging/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+  async subscribeToTopics(topics: string[]): Promise<RnPushDevice> {
+    return (await this.request<{ device: RnPushDevice }>(`/messaging/devices/${encodeURIComponent(await this.pushDeviceId())}/topics`, { method: 'POST', body: JSON.stringify({ topics }) })).device;
+  }
+  async unsubscribeFromTopic(topic: string): Promise<RnPushDevice> {
+    return (await this.request<{ device: RnPushDevice }>(`/messaging/devices/${encodeURIComponent(await this.pushDeviceId())}/topics/${encodeURIComponent(topic)}`, { method: 'DELETE' })).device;
+  }
+  /** Call it with the data of the message a person tapped. It counts the tap and gives you the link to open, or null. */
+  async reportPushOpened(data: Record<string, unknown> | undefined): Promise<string | null> {
+    const id = data?.nexa_message_id;
+    if (typeof id === 'string' && this.idToken) {
+      const deviceId = await this.storage.getItem(this.pushKey());
+      // Counting must never stop the person from getting where they want to go.
+      if (deviceId) await this.request(`/messaging/messages/${encodeURIComponent(id)}/opened`, { method: 'POST', body: JSON.stringify({ deviceId }) }).catch(() => {});
+    }
+    return typeof data?.nexa_link === 'string' ? data.nexa_link : null;
   }
 
   // --- Payments, invoices, privacy ---------------------------------------------------------------

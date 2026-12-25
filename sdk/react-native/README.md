@@ -48,6 +48,23 @@ await nexaid.deleteFile(file.id);
 Folders, your own fields, changing and deleting need [storage rules made for Firebase](https://nexaid.nexasoft.co.in/docs/rules)
 (`service firebase.storage`).
 
+## Push messages on Android
+
+With `@react-native-firebase/messaging`, or with `getDevicePushTokenAsync()` of `expo-notifications`. Not tested on phones yet.
+
+```ts
+// After sign-in, at every start, and in onTokenRefresh:
+await nexaid.registerPushDevice({ token, language: 'hi-IN', appVersion: '1.0' });
+await nexaid.subscribeToTopics(['news']);
+
+// When a person tapped a message (getInitialNotification, onNotificationOpenedApp): counts it and gives you the link.
+const link = await nexaid.reportPushOpened(remoteMessage.data);
+if (link?.startsWith('myapp://')) Linking.openURL(link);
+```
+
+`signOut()` takes the phone off the list. Give the client a `storage`, so that it remembers the phone.
+[Setup in the console](https://nexaid.nexasoft.co.in/docs/push)
+
 ## Your API key
 
 The key names your project; it is not a secret. Restrict it to your app in Console > Credentials, and protect your data with
@@ -55,7 +72,7 @@ security rules. Never put a service account key into an app.
 
 ## Not available yet
 
-- Push messages to Android and iOS apps. Browsers only.
+- Push messages to iOS apps.
 - Storing data while offline: other writes than `setDoc`.
 - The local emulator.
 - Apple sign-in. Available: e-mail and password, phone code, anonymous, Google and Nexa, and for the web also passkeys and GitHub.
