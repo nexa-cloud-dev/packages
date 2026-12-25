@@ -27,6 +27,8 @@ export interface ReactNativeNexaConfig {
   netInfo?: NetInfoLike;
   conflictStrategy?: 'server-wins' | 'client-wins';
   maxRetries?: number;
+  /** After every try to report a tapped push message. `problem` null: the server has it. Otherwise it is tried again, unless the server said no. */
+  onPushOpenedReport?: (report: { messageId: string; problem: Error | null }) => void;
 }
 
 interface QueuedMutation {
@@ -100,6 +102,8 @@ export interface NexaSignInStart {
 export interface RnPaymentOrder { id: string; status: 'created' | 'paid' | 'partially_refunded' | 'refunded'; amount: number; refunded: number; lastError?: string; checkoutUrl?: string }
 
 export interface RnPushDevice { id: string; packageName: string; language: string | null; appVersion: string | null; topics: string[]; createdAt: string; lastSeenAt: string }
+
+interface PushTap { id: string; deviceId: string; at: number }
 
 export class NexaIdReactNativeClient {
   public readonly config: ReactNativeNexaConfig;
@@ -623,6 +627,7 @@ export class NexaIdReactNativeClient {
     const known = await this.storage.getItem(this.pushKey());
     const { device: saved } = await this.request<{ device: RnPushDevice }>('/messaging/devices', { method: 'POST', body: JSON.stringify({ ...device, packageName, ...(known ? { deviceId: known } : {}) }) });
     await this.storage.setItem(this.pushKey(), saved.id);
+    void this.reportTaps();
     return saved;
   }
   /** signOut does this by itself. */
@@ -638,15 +643,63 @@ export class NexaIdReactNativeClient {
   async unsubscribeFromTopic(topic: string): Promise<RnPushDevice> {
     return (await this.request<{ device: RnPushDevice }>(`/messaging/devices/${encodeURIComponent(await this.pushDeviceId())}/topics/${encodeURIComponent(topic)}`, { method: 'DELETE' })).device;
   }
-  /** Call it with the data of the message a person tapped. It counts the tap and gives you the link to open, or null. */
+  /**
+   * Call it with the data of the message a person tapped. It counts the tap and gives you the link to open at once, or null.
+   * The tap is saved first and then reported in the background. After a failure it is tried again: after 2 and 10 seconds,
+   * with the next tap and with the next registerPushDevice, for 7 days. `onPushOpenedReport` in the configuration tells you.
+   */
   async reportPushOpened(data: Record<string, unknown> | undefined): Promise<string | null> {
     const id = data?.nexa_message_id;
-    if (typeof id === 'string' && this.idToken) {
+    const link = typeof data?.nexa_link === 'string' ? data.nexa_link : null;
+    if (typeof id !== 'string') return link;
+    try {
       const deviceId = await this.storage.getItem(this.pushKey());
+      if (deviceId) {
+        await this.changeTaps((all) => [...all.filter((t) => t.id !== id).slice(-49), { id, deviceId, at: Date.now() }]);
+        void this.reportTaps();
+      }
+    } catch (err) {
       // Counting must never stop the person from getting where they want to go.
-      if (deviceId) await this.request(`/messaging/messages/${encodeURIComponent(id)}/opened`, { method: 'POST', body: JSON.stringify({ deviceId }) }).catch(() => {});
+      this.config.onPushOpenedReport?.({ messageId: id, problem: err instanceof Error ? err : new Error(String(err)) });
     }
-    return typeof data?.nexa_link === 'string' ? data.nexa_link : null;
+    return link;
+  }
+
+  private tapsChange: Promise<unknown> = Promise.resolve();
+  private tapsReport: Promise<void> | null = null;
+  private async taps(): Promise<PushTap[]> {
+    try {
+      const all = JSON.parse((await this.storage.getItem(`${this.pushKey()}:taps`)) || '[]');
+      return Array.isArray(all) ? all : [];
+    } catch {
+      return [];
+    }
+  }
+  /** One change after the other: the storage of React Native has no transactions. */
+  private changeTaps(next: (all: PushTap[]) => PushTap[]): Promise<void> {
+    const work = this.tapsChange.then(async () => this.storage.setItem(`${this.pushKey()}:taps`, JSON.stringify(next(await this.taps()))));
+    this.tapsChange = work.catch(() => {});
+    return work;
+  }
+  private reportTaps(): Promise<void> {
+    return (this.tapsReport ||= (async () => {
+      for (const pause of [0, 2_000, 10_000]) {
+        if (!(await this.taps()).length) return;
+        if (pause) await new Promise((r) => setTimeout(r, pause));
+        for (const tap of await this.taps()) {
+          let problem: Error | null = null;
+          try {
+            await this.request(`/messaging/messages/${encodeURIComponent(tap.id)}/opened`, { method: 'POST', body: JSON.stringify({ deviceId: tap.deviceId }) });
+          } catch (err) {
+            problem = err instanceof Error ? err : new Error(String(err));
+          }
+          // No again would stay no. 401: signed out for the moment.
+          const refused = problem instanceof NexaIdError && problem.status >= 400 && problem.status < 500 && ![401, 408, 429].includes(problem.status);
+          if (!problem || refused || Date.now() - tap.at > 7 * 86_400_000) await this.changeTaps((all) => all.filter((t) => t.id !== tap.id));
+          this.config.onPushOpenedReport?.({ messageId: tap.id, problem });
+        }
+      }
+    })().catch(() => {}).finally(() => { this.tapsReport = null; }));
   }
 
   // --- Payments, invoices, privacy ---------------------------------------------------------------

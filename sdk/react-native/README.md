@@ -62,6 +62,8 @@ const link = await nexaid.reportPushOpened(remoteMessage.data);
 if (link?.startsWith('myapp://')) Linking.openURL(link);
 ```
 
+A tap that could not be reported is kept in `storage` and tried again. Set `onPushOpenedReport` in the configuration to see each try.
+
 `signOut()` takes the phone off the list. Give the client a `storage`, so that it remembers the phone.
 [Setup in the console](https://nexaid.nexasoft.co.in/docs/push)
 

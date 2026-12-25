@@ -46,6 +46,18 @@ const { message: now, results } = await push.getMessage(message.id); // accepted
 `removeDevice`, `removeDevicesOf`, `subscribeToTopics` and `listTopics`. `send()` is for browsers.
 Connect your Firebase project in the console first: [how it works](https://nexaid.nexasoft.co.in/docs/push).
 
+## Nexa Drive
+
+```ts
+import { initializeDrive } from '@nexa-cloud/admin/drive';
+
+const drive = initializeDrive({ credential: fs.readFileSync('nexa-cloud-key.json', 'utf-8') });
+const file = await drive.upload('report.pdf', { path: './report.pdf' }, { folder: '/reports' });
+const link = await drive.createLink(file.id, { expiresInSec: 3600 });
+```
+
+It needs a service account of Nexa Cloud (not of NexaID) with the role Drive User. [All functions](https://nexaid.nexasoft.co.in/docs/drive).
+
 Errors: `error.message` is the code, `error.detail` says it in words, `error.status` is the HTTP status.
 
 Not available yet: live listeners, and messages to iOS apps.
