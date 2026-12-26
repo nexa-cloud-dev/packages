@@ -1,0 +1,56 @@
+# Builds @nexa-cloud/rules and @nexa-cloud/emulator (previews) and puts them on npm as "staged": nobody can install them
+# until a person approves them on npmjs.com with the second step. npm adds the provenance.
+name: release-preview
+on:
+  push:
+    tags: ['preview-v*']
+permissions:
+  contents: read
+  id-token: write # npm recognizes this workflow by it; no token is stored
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - run: npm install --global npm@12
+      - run: npm ci
+      - run: npm run build
+      - name: The tag must be the version, and the commit must be on main
+        # preview-v0.1.0, or preview-v0.1.0-retry1 to run it once more
+        run: |
+          test "${GITHUB_REF_NAME%-retry*}" = "preview-v$(node -p "require('./build/npm/rules/package.json').version")"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: The built packages work
+        run: |
+          mkdir -p "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try" && npm init -y > /dev/null
+          npm install "$GITHUB_WORKSPACE/build/npm/rules" "$GITHUB_WORKSPACE/build/npm/emulator"
+          npx nexa-emulator exec 'curl -s "http://$NEXAID_EMULATOR_HOST/v1/projects/$NEXAID_PROJECT_ID/databases/default/documents/notes" | tee answer.txt' --port 4700
+          grep -q '"error"' answer.txt
+      - name: Stage the packages
+        run: |
+          failed=0
+          for p in rules emulator; do
+            v=$(node -p "require('./build/npm/$p/package.json').version")
+            if [ "$(npm view "@nexa-cloud/$p@$v" version 2>/dev/null)" = "$v" ]; then
+              echo "::notice title=$p::$v is on npm already"
+              continue
+            fi
+            if (cd "build/npm/$p" && npm stage publish --loglevel verbose) > out.txt 2>&1; then
+              echo "::notice title=$p::$(grep '^+' out.txt)"
+            elif grep -q 'Cannot stage previously published version' out.txt; then
+              echo "::notice title=$p::$v is on npm already"
+            else
+              failed=1
+              echo "::error title=$p::$(grep -E 'npm error|npm verbose oidc' out.txt | grep -v 'complete log' | head -12 | tr '\n' ' ')"
+            fi
+            grep -v '^npm verbose' out.txt || true
+          done
+          exit $failed

@@ -7,12 +7,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node scripts/build-sdk-packages.mjs build/npm && node scripts/build-cli-package.mjs build/npm"
+    "build": "node scripts/build-sdk-packages.mjs build/npm && node scripts/build-cli-package.mjs build/npm && node scripts/build-local-emulator.mjs build/npm"
   },
   "devDependencies": {
     "@simplewebauthn/browser": "14.2.0",
     "@types/node": "22.20.8",
     "esbuild": "0.27.7",
-    "typescript": "7.1.2"
+    "typescript": "7.1.2",
+    "ws": "8.23.4"
   }
 }
