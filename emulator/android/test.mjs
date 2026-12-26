@@ -58,7 +58,11 @@ let reading = null;
 function watch() { reading?.kill(); reading = spawn('adb', ['logcat', '-v', 'raw', '-s', 'NEXATEST:I', 'nexaid:I', 'AndroidRuntime:E']); reading.stdout.on('data', (d) => { for (const l of String(d).split(/\r?\n/)) if (l && !l.startsWith('---')) { log.push(l); console.log('   ', l); } }); }
 const until = async (f, seconds) => { for (const end = Date.now() + seconds * 1000; Date.now() < end; await wait(100)) { const v = f(); if (v) return v; } return f(); };
 let bad = 0;
-const check = (what, ok, more = '') => { if (!ok) bad++; console.log(`::${ok ? 'notice' : 'error'} title=Android ${API}::${ok ? 'PASS' : 'FAIL'} ${what}${more && `: ${more}`}`); };
+// GitHub keeps only ten notices of a step, so they go together at the end.
+const results = [];
+const check = (what, ok, more = '') => { if (!ok) bad++; const l = `${ok ? 'PASS' : 'FAIL'} ${what}${more && `: ${more}`}`; results.push(l); console.log(l); };
+// Emulators before Android 9 have no Wi-Fi of their own; their one network is eth0.
+const network = (on) => { const w = on ? 'enable' : 'disable', d = on ? 'up' : 'down'; sh(`svc data ${w}`); sh(`svc wifi ${w}`); if (API < 28) { sh(`su 0 ip link set eth0 ${d}`); sh(`su 0 ip link set radio0 ${d}`); } };
 const start = (what) => sh(`am start -W -n ${APP}/.Main --es do ${what}`);
 const shown = (title) => sh('dumpsys notification --noredact').includes(`android.title=String (${title})`);
 /** One message must come within these seconds, be shown, and come once. */
@@ -99,9 +103,10 @@ try {
   sh('dumpsys battery reset');
 
   // No network for a while: everything comes afterwards, in order, once.
-  sh('svc wifi disable'); sh('svc data disable'); await wait(20_000);
+  network(false); await wait(20_000);
+  if (/ 0% packet loss/.test(sh('ping -c 1 -W 2 10.0.2.2'))) check('the network could not be switched off here', false);
   const missed = [send(), send(), send()];
-  sh('svc data enable'); sh('svc wifi enable');
+  network(true);
   const from = Date.now();
   const all = await Promise.race([Promise.all(missed.map((m) => m.time)), wait(90_000).then(() => null)]);
   const order = log.filter((l) => l.startsWith('got ')).slice(-3).join();
@@ -124,6 +129,6 @@ try {
   check('no message came twice', new Set(got).size === got.length, `${got.length} messages`);
   check('no crash', !log.some((l) => /FATAL EXCEPTION/.test(l)));
 } catch (e) { check('the test itself', false, String(e.stack || e).slice(0, 300)); }
-console.log(`::notice title=Android ${API}::RESULT ${bad} failed`);
+console.log(`::${bad ? 'error' : 'notice'} title=Android ${API}::${[...results, `RESULT ${bad} failed`, ...(bad ? ['Last lines of the app:', ...log.slice(-12)] : [])].join('%0A')}`);
 reading?.kill();
 process.exit(bad ? 1 : 0);

@@ -32,7 +32,7 @@ jobs:
           curl -sSfLo /tmp/gradle.zip https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
           echo "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b  /tmp/gradle.zip" | sha256sum -c
           unzip -q /tmp/gradle.zip -d /tmp
-          /tmp/gradle-9.9.4/bin/gradle --no-daemon -q :app:assembleRelease > gradle.log 2>&1 || { echo "::error title=Gradle::$(grep -E '^e: |error|What went wrong' -A3 gradle.log | head -12 | tr '\n' ' ')"; tail -60 gradle.log; exit 1; }
+          /tmp/gradle-9.9.4/bin/gradle --no-daemon -q :app:assembleRelease > gradle.log 2>&1 || { echo "::error title=Gradle::$(grep -E '^e: |error|What went wrong' -A3 gradle.log | head -30 | tr '\n' ' ')"; tail -60 gradle.log; exit 1; }
           npm install --no-save --no-package-lock --ignore-scripts web-push@4.0.0
           ls -l app/build/outputs/apk/release
       - name: Start the emulator

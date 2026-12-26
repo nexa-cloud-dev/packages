@@ -20,7 +20,8 @@ android {
 }
 
 dependencies {
-    api("com.squareup.okhttp3:okhttp:5.5.1")
+    // Not newer: 5.4 and later force every app to a compileSdk of 36 or 37.
+    api("com.squareup.okhttp3:okhttp:5.3.2")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // Only for NexaServices.kt. The app brings its own firebase-messaging along, or none.
     compileOnly("com.google.firebase:firebase-common:23.0.0")
