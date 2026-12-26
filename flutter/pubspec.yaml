@@ -1,0 +1,14 @@
+name: nexaid_sdk
+description: NexaID for Flutter and Dart. Sign-in, database with live updates, realtime database, files, functions, remote config and AI.
+version: 1.0.0
+homepage: https://nexaid.nexasoft.co.in
+repository: https://github.com/nexa-cloud-dev/packages/tree/main/flutter
+documentation: https://nexaid.nexasoft.co.in/docs/flutter
+topics: [authentication, database, backend, storage, realtime]
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  http: ^1.2.2
+  web: ^1.1.0
+  web_socket_channel: ^3.0.1
