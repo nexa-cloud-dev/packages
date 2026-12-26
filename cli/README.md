@@ -37,21 +37,20 @@ The folder holds personal data and password hashes. Delete it and the key after 
 
 ## Local emulator
 
-The emulator is a separate, optional package: `@nexa-cloud/emulator`. This package does not contain it. It is not available
-for download yet.
+The emulator is a separate package, and a preview: `@nexa-cloud/emulator`. Install it in your project, or use it without this tool.
 
 ```
-nexaid emulators:start                     # page, API and all products on http://127.0.0.1:4700
-nexaid emulators:start --data .emulator    # keep the data between starts
-nexaid emulators:exec "npm test"           # start, run a command, stop; exits with its exit code
+npm install --save-dev @nexa-cloud/emulator
+nexaid emulators:start                     # page and API on http://127.0.0.1:4700
+nexaid emulators:start --data .emulator    # another folder for the data
+nexaid emulators:exec "npm test"           # start empty, run a command, stop; exits with its exit code
 ```
 
-Auth, database, realtime database, storage and functions run in the same server as production,
-with your rules. E-mails and text messages are not sent: read them on the page under "Messages".
-The emulator is open to your computer only, and never contacts your real project.
+It has sign-in, the database with live updates, your rules, and files. It has no functions, messages, payments, hosting, AI or
+realtime database, and does not work with `@nexa-cloud/admin`. The [guide](https://nexaid.nexasoft.co.in/docs/emulator) says more.
+It is open to your computer only, and never contacts your real project.
 
-`emulators:exec` gives the command these variables: `NEXAID_EMULATOR_HOST`, `NEXAID_PROJECT_ID`,
-`NEXAID_API_KEY` and `NEXAID_SERVICE_ACCOUNT` (path of a key file for the Admin SDK).
+`emulators:exec` gives the command these variables: `NEXAID_EMULATOR_HOST`, `NEXAID_PROJECT_ID` and `NEXAID_API_KEY`.
 
 `nexaid.config.json` in your project folder (everything is optional):
 
@@ -72,10 +71,8 @@ The emulator is open to your computer only, and never contacts your real project
 }
 ```
 
-Every file `functions/<name>.js` is a function. Without an entry in `items` it is an HTTPS function.
-Changed rules and functions are loaded at once; with a mistake, the version before stays active.
-
-Not available in the emulator yet: push messages, AI provider keys without a key of your own, Nexa Cloud and Nexa Drive.
+Every file `functions/<name>.js` is a function. Without an entry in `items` it is an HTTPS function. The emulator does not run
+them. It reads changed rules at once; with a mistake, the version before stays active.
 
 ## Other commands
 

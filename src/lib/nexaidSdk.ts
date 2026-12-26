@@ -288,7 +288,7 @@ export interface NexaidAppInstance {
   getIdToken: () => string | null;
   setRefreshToken: (token: string | null) => void;
   getRefreshToken: () => string | null;
-  request: <T>(path: string, init?: RequestInit) => Promise<T>;
+  request: <T>(path: string, init?: RequestInit & { raw?: boolean }) => Promise<T>;
   offlineStore: NexaidOfflineStore;
   enableOfflinePersistence: (enabled?: boolean) => void;
   isOfflinePersistenceEnabled: () => boolean;
@@ -353,7 +353,7 @@ export function initializeApp(config: NexaidSdkConfig): NexaidAppInstance {
     idTokenEndsAt = t ? tokenRenewalTime(t, false) : Infinity;
   }
 
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  async function request<T>(path: string, init?: RequestInit & { raw?: boolean }): Promise<T> {
     await renewIfNeeded(path);
     const authHeader: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
     const method = (init?.method || 'GET').toUpperCase();
@@ -371,6 +371,7 @@ export function initializeApp(config: NexaidSdkConfig): NexaidAppInstance {
             ...(init?.headers || {}),
           },
         });
+        if (init?.raw && res.ok) return res as T;
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           if (method === 'GET' && (res.status === 502 || res.status === 503 || res.status === 504) && attempt + 1 < maxAttempts) {
@@ -1446,6 +1447,51 @@ export function getStorage(app: NexaidAppInstance) {
   };
 }
 
+/** What an AI model gets and gives. With tools, put `message` of the answer into the messages, then one result for each call. */
+export type AiContent = string | Array<{ type: 'text'; text: string } | { type: 'image'; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; data: string }>;
+export interface AiToolCall { id: string; name: string; arguments: Record<string, unknown> }
+export interface AiAssistantMessage { role: 'assistant'; content: string; toolCalls?: AiToolCall[]; state?: string }
+export type AiMessage = { role: 'user'; content: AiContent } | AiAssistantMessage | { role: 'tool'; toolCallId: string; content: string; isError?: boolean };
+export interface AiInput {
+  prompt?: string;
+  messages?: AiMessage[];
+  system?: string;
+  model?: string;
+  cache?: boolean;
+  tools?: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
+}
+export interface AiAnswer {
+  model: string;
+  cached: boolean;
+  text: string;
+  stopReason: string | null;
+  usage: { inputTokens: number | null; outputTokens: number | null };
+  /** Only with `tools`. Empty when the model needs none. */
+  toolCalls?: AiToolCall[];
+  message?: AiAssistantMessage;
+}
+
+/** Reads an answer that comes piece by piece, up to its last event. */
+async function readAiStream(res: Response, onText?: (text: string) => void): Promise<AiAnswer> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let rest = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    rest += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    const lines = rest.split('\n');
+    rest = lines.pop()!;
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const { type, ...event } = JSON.parse(line.slice(5));
+      if (type === 'text') onText?.(event.text);
+      if (type === 'done') return event as AiAnswer;
+      if (type === 'error') throw Object.assign(new Error(event.error.message), { status: event.error.code });
+    }
+    if (done) throw Object.assign(new Error('AI_ANSWER_BROKE_OFF'), { status: 502 });
+  }
+}
+
 /** Asks an AI model with a key that stays on the server (Console > Credentials > AI provider keys). */
 export function getAI(app: NexaidAppInstance) {
   return {
@@ -1455,11 +1501,18 @@ export function getAI(app: NexaidAppInstance) {
         method: 'POST',
         body: JSON.stringify({ input, ...options }),
       }),
-    generate: (keyName: string, input: string | { prompt?: string; messages?: Array<{ role: 'user' | 'assistant'; content: string }>; system?: string; model?: string }) =>
-      app.request<{ model: string; text: string; stopReason: string; usage: { inputTokens: number; outputTokens: number } }>(`/ai/${encodeURIComponent(keyName)}/generate`, {
+    generate: (keyName: string, input: string | AiInput) =>
+      app.request<AiAnswer>(`/ai/${encodeURIComponent(keyName)}/generate`, {
         method: 'POST',
         body: JSON.stringify(typeof input === 'string' ? { prompt: input } : input),
       }),
+    /** Preview. Calls onText with each piece of the answer as it comes, and gives the whole answer at the end. */
+    generateStream: async (keyName: string, input: string | AiInput, onText?: (text: string) => void) =>
+      readAiStream(await app.request<Response>(`/ai/${encodeURIComponent(keyName)}/generate`, {
+        method: 'POST',
+        raw: true,
+        body: JSON.stringify({ ...(typeof input === 'string' ? { prompt: input } : input), stream: true }),
+      }), onText),
   };
 }
 
@@ -1470,11 +1523,28 @@ export interface PaymentOrder {
   amount: number;
   currency: 'INR';
   refunded: number;
+  refunds?: Array<{ id: string; amount: number; status: 'pending' | 'processed' | 'failed'; createdAt: string }>;
   items: Array<{ id: string; name: string; amount: number; quantity: number }>;
   provider: 'razorpay' | 'cashfree';
   mode: 'test' | 'live';
   lastError?: string;
   /** Opens the checkout of the provider. Only while the order is not paid. */
+  checkoutUrl?: string;
+}
+export interface SubscriptionPlan { id: string; name: string; /** In paise, for every payment. */ amount: number; period: 'weekly' | 'monthly' | 'yearly'; interval: number; cycles: number }
+export interface PaymentSubscription {
+  id: string;
+  /** Give access while it is `active`. */
+  status: 'created' | 'authenticated' | 'active' | 'pending' | 'halted' | 'paused' | 'cancelled' | 'completed' | 'expired';
+  plan: SubscriptionPlan;
+  amount: number;
+  currency: 'INR';
+  paidCount: number;
+  currentEnd?: string;
+  nextChargeAt?: string;
+  endsAtPeriodEnd?: boolean;
+  mode: 'test' | 'live';
+  /** The page of Razorpay. Only while nobody has agreed there. */
   checkoutUrl?: string;
 }
 export interface OrderInput {
@@ -1514,6 +1584,15 @@ export function getPayments(app: NexaidAppInstance) {
     confirm,
     getOrder: (orderId: string) => app.request<{ order: PaymentOrder }>(`/payments/orders/${encodeURIComponent(orderId)}`).then((r) => r.order),
     listOrders: () => app.request<{ orders: PaymentOrder[]; next: string | null }>('/payments/orders'),
+    /** Subscriptions are a preview: Razorpay in test mode only. The plans are in Console > Payments. */
+    getPlans: () => app.request<{ plans: SubscriptionPlan[] }>('/payments/plans').then((r) => r.plans),
+    /** Preview. Open `checkoutUrl` of the answer. A second call finds the first subscription again. */
+    subscribe: (plan: string) => app.request<{ subscription: PaymentSubscription }>('/payments/subscriptions', { method: 'POST', body: JSON.stringify({ plan }) }).then((r) => r.subscription),
+    listSubscriptions: () => app.request<{ subscriptions: PaymentSubscription[]; next: string | null }>('/payments/subscriptions'),
+    /** Asks Razorpay how it stands. */
+    confirmSubscription: (id: string) => app.request<{ subscription: PaymentSubscription }>(`/payments/subscriptions/${encodeURIComponent(id)}/confirm`, { method: 'POST', body: '{}' }).then((r) => r.subscription),
+    /** What is paid runs to its end. */
+    cancelSubscription: (id: string) => app.request<{ subscription: PaymentSubscription }>(`/payments/subscriptions/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' }).then((r) => r.subscription),
   };
 }
 

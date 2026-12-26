@@ -100,6 +100,51 @@ export interface AndroidDeviceResult { deviceId: string; result: 'waiting' | 'ac
 export interface AndroidDryRun { dryRun: true; devices: number; firebase: { ok: boolean; code?: string; detail?: string; checkedWith: string } }
 export interface AndroidDevice { id: string; uid: string; platform: 'android'; packageName: string; language: string | null; appVersion: string | null; topics: string[]; createdAt: string; lastSeenAt: string }
 
+/** What an AI model gets and gives. With tools, put `message` of the answer into the messages, then one result for each call. */
+export type AiContent = string | Array<{ type: 'text'; text: string } | { type: 'image'; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; data: string }>;
+export interface AiToolCall { id: string; name: string; arguments: Record<string, unknown> }
+export interface AiAssistantMessage { role: 'assistant'; content: string; toolCalls?: AiToolCall[]; state?: string }
+export type AiMessage = { role: 'user'; content: AiContent } | AiAssistantMessage | { role: 'tool'; toolCallId: string; content: string; isError?: boolean };
+export interface AiInput {
+  prompt?: string;
+  messages?: AiMessage[];
+  system?: string;
+  model?: string;
+  cache?: boolean;
+  tools?: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
+}
+export interface AiAnswer {
+  model: string;
+  cached: boolean;
+  text: string;
+  stopReason: string | null;
+  usage: { inputTokens: number | null; outputTokens: number | null };
+  /** Only with `tools`. Empty when the model needs none. */
+  toolCalls?: AiToolCall[];
+  message?: AiAssistantMessage;
+}
+
+/** Reads an answer that comes piece by piece, up to its last event. */
+async function readAiStream(res: Response, onText?: (text: string) => void): Promise<AiAnswer> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let rest = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    rest += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    const lines = rest.split('\n');
+    rest = lines.pop()!;
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const { type, ...event } = JSON.parse(line.slice(5));
+      if (type === 'text') onText?.(event.text);
+      if (type === 'done') return event as AiAnswer;
+      if (type === 'error') throw Object.assign(new Error(event.error.message), { status: event.error.code });
+    }
+    if (done) throw Object.assign(new Error('AI_ANSWER_BROKE_OFF'), { status: 502 });
+  }
+}
+
 /**
  * Official NexaID Server-Side Admin SDK (Node.js / TypeScript).
  * Authenticates cryptographically using Ed25519 Service Account keypairs without
@@ -140,7 +185,7 @@ export function initializeAdminApp(config: AdminAppConfig = {}) {
     return cachedToken.token;
   }
 
-  async function adminRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  async function adminRequest<T>(path: string, init?: RequestInit & { raw?: boolean }): Promise<T> {
     const token = await getAccessToken();
     const res = await fetch(`${baseUrl}/v1/admin/projects/${encodeURIComponent(projectId)}${path}`, {
       ...init,
@@ -150,6 +195,7 @@ export function initializeAdminApp(config: AdminAppConfig = {}) {
         ...(init?.headers || {}),
       },
     });
+    if (init?.raw && res.ok) return res as T;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const error = (data as { error?: { message?: string; detail?: string } })?.error;
@@ -372,11 +418,18 @@ export function initializeAdminApp(config: AdminAppConfig = {}) {
 
     /** Asks an AI provider with the key saved under this name in the console. */
     ai: (keyName: string) => ({
-      generate: (input: string | { prompt?: string; messages?: Array<{ role: 'user' | 'assistant'; content: string }>; system?: string; model?: string; cache?: boolean }) =>
-        adminRequest<{ model: string; cached: boolean; text: string; stopReason: string | null; usage: { inputTokens: number | null; outputTokens: number | null } }>(`/ai/${encodeURIComponent(keyName)}/generate`, {
+      generate: (input: string | AiInput) =>
+        adminRequest<AiAnswer>(`/ai/${encodeURIComponent(keyName)}/generate`, {
           method: 'POST',
           body: JSON.stringify(typeof input === 'string' ? { prompt: input } : input),
         }),
+      /** Preview. Calls onText with each piece of the answer as it comes, and gives the whole answer at the end. */
+      generateStream: async (input: string | AiInput, onText?: (text: string) => void) =>
+        readAiStream(await adminRequest<Response>(`/ai/${encodeURIComponent(keyName)}/generate`, {
+          method: 'POST',
+          raw: true,
+          body: JSON.stringify({ ...(typeof input === 'string' ? { prompt: input } : input), stream: true }),
+        }), onText),
       /** One list of numbers for each text, for example for vector search. */
       embed: (input: string | string[], options: { model?: string; dimensions?: number; cache?: boolean } = {}) =>
         adminRequest<{ model: string; cached: boolean; embeddings: number[][]; usage: { inputTokens: number | null } }>(`/ai/${encodeURIComponent(keyName)}/embed`, {
@@ -391,7 +444,16 @@ export function initializeAdminApp(config: AdminAppConfig = {}) {
         adminRequest<{ order: Record<string, unknown> & { id: string; status: string; checkoutUrl?: string } }>('/payments/orders', { method: 'POST', body: JSON.stringify(order) }),
       /** Asks the provider when the order is not paid yet. */
       getOrder: (orderId: string) => adminRequest<{ order: Record<string, unknown> & { id: string; status: string } }>(`/payments/orders/${encodeURIComponent(orderId)}`),
+      /** Preview. Gives money back, all of it without `amount` (in paise). Test mode only for now. The same requestId never refunds twice. */
+      refund: (orderId: string, refund: { requestId: string; amount?: number; reason?: string }) =>
+        adminRequest<{ refund: { id: string; amount: number; status: 'pending' | 'processed' | 'failed' }; order: Record<string, unknown> & { id: string; status: string; refunded: number } }>(`/payments/orders/${encodeURIComponent(orderId)}/refunds`, { method: 'POST', body: JSON.stringify(refund) }),
       listOrders: (before?: string) => adminRequest<{ orders: Array<Record<string, unknown>>; next: string | null }>(`/payments/orders${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+      /** Subscriptions: a preview, Razorpay in test mode only. The plans are in Console > Payments. */
+      subscribe: (uid: string, plan: string) => adminRequest<{ subscription: Record<string, unknown> & { id: string; status: string; checkoutUrl?: string } }>('/payments/subscriptions', { method: 'POST', body: JSON.stringify({ uid, plan }) }),
+      getSubscription: (id: string) => adminRequest<{ subscription: Record<string, unknown> & { id: string; status: string } }>(`/payments/subscriptions/${encodeURIComponent(id)}`),
+      listSubscriptions: (uid?: string) => adminRequest<{ subscriptions: Array<Record<string, unknown>>; next: string | null }>(`/payments/subscriptions${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
+      /** At the end of the paid time, or at once with `now`. */
+      cancelSubscription: (id: string, now = false) => adminRequest<{ subscription: Record<string, unknown> & { id: string; status: string } }>(`/payments/subscriptions/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: JSON.stringify({ now }) }),
     }),
 
     /** SMS and WhatsApp through the developer's own provider and approved templates. */

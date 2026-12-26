@@ -24,11 +24,11 @@ await batch.commit();
 
 `admin.storage()` has `list`, `upload`, `getDownloadUrl`, `updateMetadata` and `delete`.
 
-Without `credential`, the file named by the variable `NEXAID_SERVICE_ACCOUNT` is read. With `NEXAID_EMULATOR_HOST`
-(for example `127.0.0.1:4700`) everything goes to the local emulator.
+Without `credential`, the file named by the variable `NEXAID_SERVICE_ACCOUNT` is read. The preview of the local emulator
+(`@nexa-cloud/emulator`) does not work with this package yet.
 
 Available: `auth()`, `firestore()`, `realtime()`, `storage()`, `remoteConfig()`, `messaging()`, `functions()`, `hosting()`,
-`payments()`, `messages()`, `invoices()`, `privacy()`.
+`ai()`, `payments()`, `messages()`, `invoices()`, `privacy()`.
 
 ## Push messages
 
@@ -45,6 +45,20 @@ const { message: now, results } = await push.getMessage(message.id); // accepted
 `dryRun: true` only checks. There are also `cancelMessage`, `listFailed`, `retryMessage`, `registerDevice`, `listDevices`,
 `removeDevice`, `removeDevicesOf`, `subscribeToTopics` and `listTopics`. `send()` is for browsers.
 Connect your Firebase project in the console first: [how it works](https://nexaid.nexasoft.co.in/docs/push).
+
+## AI, refunds and subscriptions (previews)
+
+```ts
+const answer = await admin.ai('main').generateStream('Write a short poem', (text) => process.stdout.write(text));
+
+const { refund } = await admin.payments().refund(order.id, { requestId: 'refund-1042', amount: 10000 }); // paise; all without amount
+const { subscription } = await admin.payments().subscribe(user.uid, 'gold'); // a plan from Console > Payments
+await admin.payments().cancelSubscription(subscription.id); // at the end of the paid time; at once with `true`
+```
+
+The same `requestId` never refunds twice. These parts are tested with stand-ins for the providers, not yet with real accounts.
+Refunds (Razorpay, Cashfree) and subscriptions (Razorpay) work in test mode only. There are also `getSubscription` and
+`listSubscriptions`. [AI](https://nexaid.nexasoft.co.in/docs/ai), [payments](https://nexaid.nexasoft.co.in/docs/payments)
 
 ## Nexa Drive
 

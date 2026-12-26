@@ -44,6 +44,21 @@ await files.delete(file.id);
 Folders, your own fields, `updateMetadata` and `delete` need [storage rules made for Firebase](https://nexaid.nexasoft.co.in/docs/rules)
 (`service firebase.storage`), because only they can say who may change or delete a file.
 
+## AI and subscriptions (previews)
+
+```ts
+const answer = await getAI(app).generateStream('main', 'Write a short poem', (text) => show(text)); // 'main': your key in the console
+
+const payments = getPayments(app);
+const subscription = await payments.subscribe('gold'); // a plan from Console > Payments
+if (subscription.checkoutUrl) location.assign(subscription.checkoutUrl);
+await payments.cancelSubscription(subscription.id); // what is paid runs to its end
+```
+
+`generate` and `generateStream` also take pictures and `tools`. Both parts are tested with stand-ins for the providers, not yet
+with real accounts. Subscriptions work with Razorpay in test mode only.
+[AI](https://nexaid.nexasoft.co.in/docs/ai), [payments](https://nexaid.nexasoft.co.in/docs/payments)
+
 ## Your API key
 
 The key names your project; it is not a secret. Restrict it to your app in Console > Credentials, and protect your data with
@@ -51,7 +66,7 @@ security rules. Never put a service account key into an app.
 
 ## Not available yet
 
-- The local emulator.
+- Functions, messages and AI in the [local emulator](https://www.npmjs.com/package/@nexa-cloud/emulator), which is a preview.
 - Apple sign-in. Available: e-mail and password, phone code, anonymous, passkeys, GitHub, Google and Nexa.
 
 ## Made for India

@@ -76,7 +76,7 @@ security rules. Never put a service account key into an app.
 
 - Push messages to iOS apps.
 - Storing data while offline: other writes than `setDoc`.
-- The local emulator.
+- `connectEmulator()` for the [local emulator](https://www.npmjs.com/package/@nexa-cloud/emulator). Give its address as `baseUrl`; not tested yet.
 - Apple sign-in. Available: e-mail and password, phone code, anonymous, Google and Nexa, and for the web also passkeys and GitHub.
 
 ## Made for India

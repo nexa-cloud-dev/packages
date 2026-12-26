@@ -1,5 +1,5 @@
 // What the npm packages have in common. The SDKs and the command line tool are published together with one version.
-export const VERSION = '1.1.2';
+export const VERSION = '1.1.3';
 /** @nexa-cloud/rules and @nexa-cloud/emulator: previews with a version and a release (release-preview.yml) of their own. */
 export const PREVIEW_VERSION = '0.1.0';
 export const PREVIEWS = ['rules', 'emulator'];

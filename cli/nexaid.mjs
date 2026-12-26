@@ -54,7 +54,7 @@ async function loadEmulator() {
   }
   const source = new URL('./emulator.mjs', import.meta.url);
   if (fs.existsSync(source)) return import(source.href);
-  throw new Error('The local emulator is not installed. It is a separate, optional package (@nexa-cloud/emulator) and is not available for download yet.');
+  throw new Error('The local emulator is not installed. It is a separate package, a preview: npm install --save-dev @nexa-cloud/emulator');
 }
 
 async function apiFetch(pathname, init = {}) {
