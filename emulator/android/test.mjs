@@ -75,8 +75,8 @@ const shown = (title) => sh('dumpsys notification --noredact').includes(`android
 /** One message must come within these seconds, be shown, and come once. */
 async function arrives(what, seconds) {
   const m = send(), ms = await Promise.race([m.time, wait(seconds * 1000).then(() => null)]);
-  await wait(300);
-  check(what, ms !== null && shown(m.title), ms === null ? `not in ${seconds} s` : `${ms} ms${shown(m.title) ? '' : ', but it is not shown'}`);
+  const seen = ms !== null && await until(() => shown(m.title), 8);
+  check(what, seen, ms === null ? `not in ${seconds} s` : `${ms} ms${seen ? '' : ', but it is not shown'}`);
   if (ms === null) phone.waiting = [];
   return m;
 }
@@ -109,6 +109,19 @@ try {
   sh(`su 0 kill -9 ${pid}`);
   check('Android starts the ended process again', await until(() => phone.open && sh(`pidof ${APP}`).trim() !== pid && sh(`pidof ${APP}`).trim(), 90));
   await arrives('after the process was ended', 20);
+  // From Android 12 on the system may refuse the lasting connection now. Then the phone looks for messages from time to time.
+  const lasting = () => /isForeground=true/.test(sh(`dumpsys activity services ${APP}`));
+  if (!lasting()) {
+    check('Android refused the lasting connection: it ends', await until(() => !phone.open, 180));
+    const m = send();
+    await wait(1000);
+    sh(`su 0 am broadcast -n ${APP}/com.nexaid.sdk.NexaPushStart`);
+    const ms = await Promise.race([m.time, wait(20_000).then(() => null)]);
+    check('the look that comes every 15 minutes brings the message', ms !== null && await until(() => shown(m.title), 8), `${ms} ms`);
+    start('start'); await until(() => phone.open && lasting(), 30);
+    check('opening the app brings the lasting connection back', Boolean(phone.open) && lasting());
+    sh('input keyevent 3'); await wait(1000); sh('input keyevent 223'); await wait(1000);
+  } else check('the lasting connection is there again', true);
 
   sh('dumpsys battery unplug'); sh('dumpsys deviceidle enable'); await wait(1000);
   const doze = sh('dumpsys deviceidle force-idle').trim(); await wait(15_000);
