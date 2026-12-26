@@ -67,7 +67,8 @@ class Scenario {
     Future<void> gone(String how, String off, String on, Future<void> Function() backAgain) async {
       changes.clear();
       say('ASK $off');
-      check('$how: noticed', await until(() => changes.isNotEmpty, 60));
+      // With only a live connection it says so at the first try after 30 seconds: the tries are at most 32 seconds apart by then.
+      check('$how: noticed', await until(() => changes.isNotEmpty, 70));
       final from = DateTime.now();
       count = tries.times.length;
       final answer = app.retryWhileOffline(app.auth.getUser);
