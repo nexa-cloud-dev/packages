@@ -2,7 +2,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 
 const API = Number(process.env.API), APP = 'com.nexatest.push';
 const keys = webpush.generateVAPIDKeys();
