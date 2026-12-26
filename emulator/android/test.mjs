@@ -63,8 +63,10 @@ let bad = 0;
 // GitHub keeps only ten notices of a step, so they go together at the end.
 const results = [];
 const check = (what, ok, more = '') => { if (!ok) bad++; const l = `${ok ? 'PASS' : 'FAIL'} ${what}${more && `: ${more}`}`; results.push(l); console.log(l); };
-// Before Android 9 the two switches do not work on emulators: flight mode there, as a person would do it.
+// Flight mode, as a person would do it: with the two switches alone some Android versions bring the network back by themselves.
+const reaches = () => / 0% packet loss/.test(sh('ping -c 1 -W 2 10.0.2.2'));
 const network = (on) => {
+  if (API >= 30) { sh(`cmd connectivity airplane-mode ${on ? 'disable' : 'enable'}`); return; }
   if (API < 28) { sh(`settings put global airplane_mode_on ${on ? 0 : 1}`); sh(`su 0 am broadcast -a android.intent.action.AIRPLANE_MODE --ez state ${!on}`); return; }
   sh(`svc data ${on ? 'enable' : 'disable'}`); sh(`svc wifi ${on ? 'enable' : 'disable'}`);
 };
@@ -84,7 +86,13 @@ try {
   if (API >= 33) sh(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`);
   sh('logcat -c'); watch();
   sh('input keyevent 82');
-  start('start');
+  // The very first start of the app happens without a network.
+  check('test: there is a network after the start of the emulator', await until(reaches, 90));
+  network(false); await wait(5000);
+  check('test: the network is off', !reaches());
+  start('start'); await wait(8000);
+  check('first start without a network: it waits, no error', !log.some((l) => l.startsWith('ERROR')) && !phone);
+  network(true);
   const began = Date.now(), up = await until(() => phone?.open && device, 90);
   check('starts and connects', up, up ? `${Date.now() - began} ms` : `phone ${Boolean(phone)}, connection ${Boolean(phone?.open)}, device ${Boolean(device)}; calls: ${calls.join(', ') || 'none'}`);
   if (!up) { log.push(...sh('logcat -d -t 400').split(/\r?\n/).filter((l) => /nexatest|nexaid|NexaPush|AndroidRuntime|ActivityManager: (Start|Force|Back)/i.test(l)).slice(-25)); throw new Error('no connection, so nothing more to test'); }
@@ -111,7 +119,7 @@ try {
 
   // No network for a while: everything comes afterwards, in order, once.
   network(false); await wait(20_000);
-  if (/ 0% packet loss/.test(sh('ping -c 1 -W 2 10.0.2.2'))) check('the network could not be switched off here', false);
+  check('test: the network stayed off', !reaches());
   const missed = [send(), send(), send()];
   network(true);
   const from = Date.now();

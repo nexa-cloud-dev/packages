@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import org.json.JSONObject
+import java.io.IOException
 
 /**
  * Preview. Push messages through Nexa Push, our own push server: no Google, no Firebase, no other app. It is the normal way
@@ -34,17 +35,40 @@ class NexaPush private constructor(internal val app: Context, private val client
     /** What the lasting notification says. */
     var lastingText: String = "Ready for messages"
 
-    /** Call it after sign-in and at every start of the app while somebody is signed in. */
+    /** Counts the calls of [stop]: a start that still waits for a network must not switch it on again after that. */
+    private var stops = 0
+
+    /**
+     * Call it after sign-in and at every start of the app while somebody is signed in. Without a network it waits and goes on
+     * as soon as there is one, so call it in a scope that lives as long as the app. A refusal of the server is thrown.
+     */
     suspend fun start() {
-        direct.register()
-        kept.edit().putBoolean("on", true).commit()
+        val before = synchronized(this) { stops }
+        var attempt = 0
+        while (true) {
+            try {
+                direct.register()
+                break
+            } catch (e: IOException) {
+                if (e is NexaPushDirect.Refused || !Connection.notReached(e)) throw e
+            }
+            if (client.pauseBeforeTry(attempt++)) attempt = 0
+            if (synchronized(this) { stops } != before) return
+        }
+        synchronized(this) {
+            if (stops != before) return
+            kept.edit().putBoolean("on", true).commit()
+        }
         NexaPushService.start(this)
         taps.report()
     }
 
     /** Call it before signOut. Afterwards this phone gets no more messages, and the service ends. */
     suspend fun stop() {
-        kept.edit().putBoolean("on", false).commit()
+        synchronized(this) {
+            stops++
+            kept.edit().putBoolean("on", false).commit()
+        }
         NexaPushService.stop(this)
         direct.unregister()
     }

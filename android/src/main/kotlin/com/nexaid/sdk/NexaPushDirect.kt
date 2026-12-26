@@ -58,7 +58,7 @@ class NexaPushDirect(context: Context, private val client: NexaIdClient) {
     private val base = "${client.config.baseUrl.trimEnd('/')}/push/v1"
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).followRedirects(false).build()
 
-    private class Refused(val status: Int, val code: String, val retryAfterMs: Long) : IOException("Nexa Push: $status $code")
+    internal class Refused(val status: Int, val code: String, val retryAfterMs: Long) : IOException("Nexa Push: $status $code")
 
     /** Null until [register] was successful. */
     val deviceId: String? get() = read().optString("device").ifEmpty { null }
