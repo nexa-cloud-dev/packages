@@ -7,10 +7,19 @@ adb logcat -v raw -s flutter:I > device.log &
 trap 'kill %1' EXIT
 done_lines=0
 all=
-# Before Android 9 the switches do not work on emulators, so the networks themselves are taken down.
-off() { adb shell svc wifi disable; adb shell svc data disable; [ "$API" -lt 28 ] && adb shell 'su 0 ip link set eth0 down; su 0 ip link set radio0 down; su 0 ip link set wlan0 down'
-  sleep 3; if adb shell ping -c 1 -W 2 10.0.2.2 | grep -q ' 0% packet loss'; then echo "::error title=Android $API::The network could not be switched off, so this says nothing about the SDK: $(adb shell ip addr | grep -E '^[0-9]|inet ' | tr '\n' ' ')"; fi; }
-on() { [ "$API" -lt 28 ] && adb shell 'su 0 ip link set eth0 up; su 0 ip link set radio0 up; su 0 ip link set wlan0 up'; adb shell svc data enable; adb shell svc wifi enable; }
+# Before Android 9 the two switches do not work on emulators: flight mode there, as a person would do it.
+flight() { adb shell settings put global airplane_mode_on "$1"; adb shell su 0 am broadcast -a android.intent.action.AIRPLANE_MODE --ez state "$2" > /dev/null; }
+reaches() { adb shell ping -c 1 -W 2 10.0.2.2 | grep -q ' 0% packet loss'; }
+wrong() { echo "::error title=Android $API::TEST $1, so this says nothing about the SDK: $(adb shell ip addr | grep -E '^[0-9]|inet ' | tr '\n' ' ')"; }
+off() {
+  reaches || wrong 'ping does not work even with a network'
+  if [ "$API" -lt 28 ]; then flight 1 true; else adb shell svc wifi disable; adb shell svc data disable; fi
+  sleep 4; reaches && wrong 'the network is still there after switching it off'
+}
+on() {
+  reaches && wrong 'the network came back by itself'
+  if [ "$API" -lt 28 ]; then flight 0 false; else adb shell svc data enable; adb shell svc wifi enable; fi
+}
 for _ in $(seq 600); do
   mapfile -t lines < <(grep -o 'NEXA .*' device.log | tr -d '\r')
   for ((; done_lines < ${#lines[@]}; done_lines++)); do
