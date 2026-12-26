@@ -1,0 +1,26 @@
+# Publishes nexaid_sdk to pub.dev when a tag such as nexaid_sdk-v1.0.1 is pushed. No password or key is kept anywhere:
+# pub.dev accepts only this repository and this pattern of tags (package page > Admin > Automated publishing).
+name: flutter-publish
+on:
+  push:
+    tags: ['nexaid_sdk-v[0-9]+.[0-9]+.[0-9]+*']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: The tag names the version of the package, and the commit is on main
+        run: |
+          [ "$GITHUB_REF_NAME" = "nexaid_sdk-v$(sed -n 's/^version: //p' flutter/pubspec.yaml)" ] || { echo "::error::The tag and flutter/pubspec.yaml name different versions"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::This commit is not on main"; exit 1; }
+  publish:
+    needs: check
+    permissions:
+      id-token: write
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+    with:
+      working-directory: flutter

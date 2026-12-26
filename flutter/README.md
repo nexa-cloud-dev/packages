@@ -23,9 +23,8 @@ with `app.setTokens(...)`.
 
 Live updates come back by themselves after a break: the SDK tries again after 1 second, then slower, at most 60 seconds apart,
 and at once when the phone has a network again. `app.onConnectionChanged` tells you once when the connection is gone (at once
-when a request fails, within about a minute when only live updates run) and once when it is back. A single request that fails is not repeated; for reading you can use `app.retryWhileOffline(() => app.auth.getUser())`.
-
-Local emulator: `baseUrl: 'http://127.0.0.1:4700'`, on an Android emulator `http://10.0.2.2:4700`.
+when a request fails, within about a minute when only live updates run) and once when it is back.
+A single request that fails is not repeated; for reading you can use `app.retryWhileOffline(() => app.auth.getUser())`.
 
 ## Where it was tested
 
@@ -40,6 +39,7 @@ security rules. Never put a service account key into an app.
 
 - Push messages. On Android they work with the [HTTP API](https://nexaid.nexasoft.co.in/docs/push), on iOS not yet.
 - Storing data while offline.
+- A local emulator of NexaID for your computer.
 - Google and Apple sign-in. Available: e-mail and password, phone code, anonymous, and for the web also passkeys and GitHub.
 
 ## Made for India
