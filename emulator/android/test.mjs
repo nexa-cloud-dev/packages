@@ -105,6 +105,8 @@ try {
   await until(() => phone.open, 20);
   await arrives('app swiped away', 20);
   sh('input keyevent 223'); await wait(2000);
+  // Long after the app was last seen, as on a phone in a pocket. Right after it Android is more generous.
+  await wait(45_000);
   const pid = sh(`pidof ${APP}`).trim();
   sh(`su 0 kill -9 ${pid}`);
   check('Android starts the ended process again', await until(() => phone.open && sh(`pidof ${APP}`).trim() !== pid && sh(`pidof ${APP}`).trim(), 90));
@@ -135,10 +137,14 @@ try {
   check('test: the network stayed off', !reaches());
   const missed = [send(), send(), send()];
   network(true);
-  const from = Date.now();
+  const began3 = Date.now();
+  const there = await until(reaches, 120) ? Date.now() : null;
+  check('test: the network is back', there, `${Date.now() - began3} ms after flight mode was switched off`);
   const all = await Promise.race([Promise.all(missed.map((m) => m.time)), wait(90_000).then(() => null)]);
-  const order = log.filter((l) => l.startsWith('got ')).slice(-3).join();
-  check('three messages from the time without network', all && order === missed.map((m) => `got ${m.title}`).join(), all ? `${Date.now() - from} ms after the network was switched on` : 'not in 90 s');
+  const took = Date.now() - (there ?? began3), names = missed.map((m) => `got ${m.title}`).join();
+  // The lines of the app arrive a moment after the confirmation.
+  const order = () => log.filter((l) => l.startsWith('got ')).slice(-3).join();
+  check('three messages from the time without network, in order', all && await until(() => order() === names, 15) && took < 20_000, all ? `${took} ms after the network was there; ${order()}` : 'not in 90 s');
 
   // A restart of the phone. The app is not opened.
   phone.open?.destroy(); const before = log.length;
@@ -157,6 +163,6 @@ try {
   check('no message came twice', new Set(got).size === got.length, `${got.length} messages`);
   check('no crash', !log.some((l) => /FATAL EXCEPTION/.test(l)));
 } catch (e) { check('the test itself', false, String(e.stack || e).replace(/\s+/g, ' ').slice(0, 300)); }
-console.log(`::${bad ? 'error' : 'notice'} title=Android ${API}::${[...results, `RESULT ${bad} failed`, ...(bad ? ['Last lines of the app:', ...log.slice(-30).map((l) => l.slice(0, 220))] : [])].join('%0A')}`);
+console.log(`::${bad ? 'error' : 'notice'} title=Android ${API}::${[...results, `RESULT ${bad} failed`, ...(bad ? ['Last lines of the app:', ...log.slice(-40).map((l) => l.slice(0, 220))] : [])].join('%0A')}`);
 reading?.kill();
 process.exit(bad ? 1 : 0);
