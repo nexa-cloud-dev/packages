@@ -27,6 +27,7 @@ jobs:
       matrix:
         include:
           - { api: 24, image: default }
+          - { api: 28, image: default }
           - { api: 30, image: google_apis }
           - { api: 34, image: google_apis }
           - { api: 36, image: google_apis }
