@@ -31,7 +31,9 @@ jobs:
       - name: The built packages work
         run: |
           mkdir -p "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try" && npm init -y > /dev/null
-          npm install "$GITHUB_WORKSPACE/build/npm/rules" "$GITHUB_WORKSPACE/build/npm/emulator"
+          # Packed first, as npm gives them to people: npm only links a folder.
+          for p in rules emulator; do npm pack "$GITHUB_WORKSPACE/build/npm/$p" > /dev/null; done
+          npm install ./*.tgz
           npx nexa-emulator exec 'curl -s "http://$NEXAID_EMULATOR_HOST/v1/projects/$NEXAID_PROJECT_ID/databases/default/documents/notes" | tee answer.txt' --port 4700
           grep -q '"error"' answer.txt
       - name: Stage the packages
