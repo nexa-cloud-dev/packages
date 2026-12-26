@@ -3,6 +3,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import * as webpush from 'web-push';
+import { WebSocketServer } from 'ws';
 
 const API = Number(process.env.API), APP = 'com.nexatest.push';
 const keys = webpush.generateVAPIDKeys();
@@ -15,12 +16,40 @@ const sh = (c) => { try { return adb('shell', c); } catch (e) { return String(e.
 let phone = null, device = null, taps = 0;
 const calls = [];
 const line = (o) => phone?.open?.write(`${JSON.stringify(o)}\n`);
-http.createServer(async (req, res) => {
+// Sign-in, database and files for Features.kt, as the real server answers.
+const docs = new Map(), files = new Map(), lives = new Map();
+let token = null, renewed = 0;
+const snapshot = (ws, w) => ws.send(JSON.stringify({ type: 'snapshot', subscriptionId: w.subscriptionId, docs: [...docs].filter(([k]) => k === `${w.collection}/${w.docId}`).map(([k, data]) => ({ id: k.split('/')[1], data })) }));
+const changed = () => { for (const [ws, w] of lives) snapshot(ws, w); };
+function features(call, req, b) {
+  const user = () => { token = `id_${random(12)}`; return [200, { idToken: token, refreshToken: `r_${++renewed}`, user: { uid: 'u1' } }]; };
+  if (call === 'POST /auth/signin') return b.password === 'Str0ng!Password' ? user() : [401, { error: 'INVALID_CREDENTIALS' }];
+  if (call === 'POST /auth/refresh') return b.refreshToken === `r_${renewed}` ? user() : [401, { error: 'INVALID_REFRESH_TOKEN' }];
+  const file = /^GET \/files\/(\w+)$/.exec(call); if (file) return [200, files.get(file[1])];
+  if (!/^\w+ \/(auth\/|databases\/|storage)/.test(call)) return null;
+  if (!token || req.headers.authorization !== `Bearer ${token}`) return [401, { error: 'UNAUTHENTICATED' }];
+  if (call === 'GET /auth/user') return [200, { user: { uid: 'u1' } }];
+  if (call === 'POST /auth/signout') { token = null; return [200, { ok: true }]; }
+  if (call === 'POST /storage') { const id = random(8).replace(/\W/g, 'x'); files.set(id, Buffer.from(b.contentBase64, 'base64')); return [201, { file: { id } }]; }
+  const link = /^GET \/storage\/(\w+)\/signed-url$/.exec(call); if (link) return [200, { signedUrl: `/v1/projects/p/files/${link[1]}` }];
+  if (call === 'POST /databases/default:commit') { for (const w of b.writes) docs.set(`${w.collection}/${w.docId}`, w.data); changed(); return [200, {}]; }
+  if (call === 'POST /databases/default:runQuery') return [200, { documents: [...docs].filter(([k, d]) => k.startsWith(`${b.collection}/`) && b.where.every((w) => w.op === '>' && d[w.field] > w.value)).slice(0, b.limit).map(([, data]) => ({ data })) }];
+  const [, method, key] = /^(\w+) \/databases\/default\/documents\/(\w+\/\w+)$/.exec(call) ?? [];
+  if (!key) return [404, { error: 'NOT_FOUND' }];
+  if (key.startsWith('closed/')) return [403, { error: { message: 'PERMISSION_DENIED' } }];
+  if (method === 'PUT') docs.set(key, b); else if (!docs.has(key)) return [404, { error: 'NOT_FOUND' }]; else if (method === 'PATCH') docs.set(key, { ...docs.get(key), ...b }); else if (method === 'DELETE') docs.delete(key);
+  if (key === 'notes/cut') for (const ws of [...lives.keys()]) ws.terminate(); else changed();
+  return [200, { data: docs.get(key) ?? null }];
+}
+const sockets = new WebSocketServer({ noServer: true });
+const server = http.createServer(async (req, res) => {
   const parts = []; for await (const c of req) parts.push(c);
   const b = parts.length ? JSON.parse(Buffer.concat(parts).toString() || '{}') : {};
   const answer = (status, body) => { res.writeHead(status, body ? { 'Content-Type': 'application/json' } : {}); res.end(body && JSON.stringify(body)); };
   const call = `${req.method} ${req.url.replace('/v1/projects/p', '')}`;
   calls.push(call);
+  const own = features(call, req, b);
+  if (own) { if (Buffer.isBuffer(own[1])) { res.writeHead(200); res.end(own[1]); } else answer(...own); return; }
   if (call === 'GET /messaging/nexa-push-key') return answer(200, { publicKey: keys.publicKey });
   if (call === 'POST /messaging/devices') { device = { id: b.deviceId ?? `dev_${random(6)}`, ...b.nexaPush }; return answer(201, { device: { id: device.id } }); }
   if (req.method === 'DELETE' && /\/messaging\/devices\//.test(req.url)) { device = null; return answer(200, { deleted: true }); }
@@ -42,6 +71,10 @@ http.createServer(async (req, res) => {
   }
   answer(404, { error: 'NOT_FOUND' });
 }).listen(8788, '0.0.0.0');
+server.on('upgrade', (req, socket, head) => sockets.handleUpgrade(req, socket, head, (ws) => {
+  ws.on('message', (m) => { const w = JSON.parse(String(m)); lives.set(ws, w); snapshot(ws, w); });
+  ws.on('close', () => lives.delete(ws)); ws.on('error', () => {});
+}));
 
 let n = 0;
 /** Encrypted as NexaID does it. Gives a promise with the time until the phone confirmed it. */
@@ -96,6 +129,11 @@ try {
   const began = Date.now(), up = await until(() => phone?.open && device, 90);
   check('starts and connects', up, up ? `${Date.now() - began} ms` : `phone ${Boolean(phone)}, connection ${Boolean(phone?.open)}, device ${Boolean(device)}; calls: ${calls.join(', ') || 'none'}`);
   if (!up) { log.push(...sh('logcat -d -t 400').split(/\r?\n/).filter((l) => /nexatest|nexaid|NexaPush|AndroidRuntime|ActivityManager: (Start|Force|Back)/i.test(l)).slice(-25)); throw new Error('no connection, so nothing more to test'); }
+  start('features');
+  await until(() => log.includes('features done'), 120);
+  const steps = log.filter((l) => l.startsWith('feature '));
+  for (const s of steps) check(s.slice(13), s.startsWith('feature PASS'), log.find((l) => l.startsWith(`problem ${s.slice(13)}`)) ?? '');
+  check('all parts of the SDK ran', steps.length === 9, `${steps.length} of 9`);
   await arrives('app open', 10);
   sh('input keyevent 3'); await wait(3000);
   await arrives('app in the background', 10);

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.github.nexa-cloud-dev"
-version = "1.1.2"
+version = "1.0.0-beta01"
 
 android {
     namespace = "com.nexaid.sdk"
@@ -34,7 +34,7 @@ mavenPublishing {
     pom {
         name = "NexaID SDK for Android"
         description = "Sign-in, database, realtime database, files, functions, push messages and AI of NexaID."
-        url = "https://nexaid.nexasoft.co.in/#/docs"
+        url = "https://nexaid.nexasoft.co.in/docs/android"
         licenses {
             license {
                 name = "Apache-2.0"

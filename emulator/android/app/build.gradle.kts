@@ -22,4 +22,4 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
-dependencies { implementation(project(":sdk")) }
+dependencies { implementation("io.github.nexa-cloud-dev:nexaid-sdk:1.0.0-beta01") }

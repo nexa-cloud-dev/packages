@@ -40,7 +40,7 @@ class Main : Activity() {
         val what = intent.getStringExtra("do") ?: return
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                if (what == "start") { push.start(); say("started ${push.deviceId}") } else { push.stop(); say("stopped ${push.deviceId}") }
+                if (what == "features") Features().all() else if (what == "start") { push.start(); say("started ${push.deviceId}") } else { push.stop(); say("stopped ${push.deviceId}") }
             } catch (e: Exception) { say("ERROR $e") }
         }
     }

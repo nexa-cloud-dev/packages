@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.github.nexa-cloud-dev</groupId>
+  <artifactId>nexaid-sdk</artifactId>
+  <version>1.0.0-beta01</version>
+  <packaging>aar</packaging>
+  <name>NexaID SDK for Android</name>
+  <description>Sign-in, database, realtime database, files, functions, push messages and AI of NexaID.</description>
+  <url>https://nexaid.nexasoft.co.in/docs/android</url>
+  <licenses>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+    </license>
+  </licenses>
+  <developers>
+    <developer>
+      <id>nexasoft</id>
+      <name>Nexasoft</name>
+      <url>https://nexaid.nexasoft.co.in</url>
+    </developer>
+  </developers>
+  <scm>
+    <url>https://github.com/nexa-cloud-dev/packages</url>
+    <connection>scm:git:https://github.com/nexa-cloud-dev/packages.git</connection>
+  </scm>
+  <dependencies>
+    <dependency>
+      <groupId>org.jetbrains.kotlin</groupId>
+      <artifactId>kotlin-stdlib</artifactId>
+      <version>2.2.20</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.squareup.okhttp3</groupId>
+      <artifactId>okhttp</artifactId>
+      <version>5.3.2</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.jetbrains.kotlinx</groupId>
+      <artifactId>kotlinx-coroutines-android</artifactId>
+      <version>1.11.0</version>
+      <scope>compile</scope>
+    </dependency>
+  </dependencies>
+</project>

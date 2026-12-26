@@ -1,8 +1,17 @@
-# NexaID for Android
+# NexaID for Android (preview)
+
+**This is a preview.** Version 1.0.0-beta01 is tested on emulators only, with Android 7, 11, 14 and 16. No real phone has run it.
+Names and behaviour can still change before 1.0.0. Test it on your own phones before you rely on it.
 
 ```kotlin
-dependencies { implementation("io.github.nexa-cloud-dev:nexaid-sdk:1.1.2") }
+// settings.gradle.kts, inside dependencyResolutionManagement { repositories { ... } }
+maven("https://nexaid.nexasoft.co.in/maven") { content { includeGroup("io.github.nexa-cloud-dev") } }
+
+// build.gradle.kts of the app
+dependencies { implementation("io.github.nexa-cloud-dev:nexaid-sdk:1.0.0-beta01") }
 ```
+
+It needs Android 6 (minSdk 23) or newer. Every file is signed with PGP; the key is at https://nexaid.nexasoft.co.in/maven/nexa-signing-key.asc.
 
 ```kotlin
 val nexaid = NexaIdClient(NexaIdConfig(
@@ -21,9 +30,6 @@ lifecycleScope.launch {
 ID tokens are renewed by themselves. To keep users signed in, store the tokens in `onTokensChanged` and give them back with
 `setTokens(...)`.
 
-Local emulator: `baseUrl = "http://10.0.2.2:4700"`. Android blocks http by default: allow it for debug builds only, with
-`android:usesCleartextTraffic="true"` in `src/debug/AndroidManifest.xml`.
-
 ## Without a connection
 
 Live updates come back by themselves: the SDK tries again after 1 second, then slower, at most 60 seconds apart, and at once when
@@ -33,7 +39,7 @@ single request that fails is not repeated; for reading you can use `client.retry
 ## Push messages (preview)
 
 `NexaPush` brings messages through our own push server: no Google account, no Firebase, no Google services on the phone. Tested on
-computers, not on a real phone yet.
+emulators with Android 7, 11, 14 and 16, not on a real phone yet.
 
 ```kotlin
 val push = NexaPush.install(this, nexaid, R.drawable.ic_message) // in Application.onCreate, after setTokens
@@ -45,6 +51,9 @@ push.stop()                                                      // before signO
 
 The manifest needs `NexaPushService`, `NexaPushStart` and five permissions: [copy them from the guide](https://nexaid.nexasoft.co.in/docs/push).
 While it is on, the app shows a quiet lasting notification; Android demands it.
+
+From Android 12 on the system can refuse to bring the lasting connection back after it has ended the app in the background. The app
+then looks for messages about every 15 minutes until somebody opens it. The emulators did not refuse it, so this case is not tested.
 
 ### Or Google Firebase (optional)
 
@@ -70,7 +79,8 @@ services.startFirebase(this)
 val nexaid = NexaIdClient(services.config)
 ```
 
-[Setup in the console](https://nexaid.nexasoft.co.in/docs/push). Compiled against Android 16 and Firebase 26.0.3, messages tested on one phone.
+[Setup in the console](https://nexaid.nexasoft.co.in/docs/push). Compiled against Android 16 and Firebase 26.0.3. The way through Firebase was tested on one phone
+before this version, and not again with it.
 
 ## Your API key
 
