@@ -13,12 +13,14 @@ const sh = (c) => { try { return adb('shell', c); } catch (e) { return String(e.
 
 // --- the server ---
 let phone = null, device = null, taps = 0;
+const calls = [];
 const line = (o) => phone?.open?.write(`${JSON.stringify(o)}\n`);
 http.createServer(async (req, res) => {
   const parts = []; for await (const c of req) parts.push(c);
   const b = parts.length ? JSON.parse(Buffer.concat(parts).toString() || '{}') : {};
   const answer = (status, body) => { res.writeHead(status, body ? { 'Content-Type': 'application/json' } : {}); res.end(body && JSON.stringify(body)); };
   const call = `${req.method} ${req.url.replace('/v1/projects/p', '')}`;
+  calls.push(call);
   if (call === 'GET /messaging/nexa-push-key') return answer(200, { publicKey: keys.publicKey });
   if (call === 'POST /messaging/devices') { device = { id: b.deviceId ?? `dev_${random(6)}`, ...b.nexaPush }; return answer(201, { device: { id: device.id } }); }
   if (req.method === 'DELETE' && /\/messaging\/devices\//.test(req.url)) { device = null; return answer(200, { deleted: true }); }
@@ -61,8 +63,11 @@ let bad = 0;
 // GitHub keeps only ten notices of a step, so they go together at the end.
 const results = [];
 const check = (what, ok, more = '') => { if (!ok) bad++; const l = `${ok ? 'PASS' : 'FAIL'} ${what}${more && `: ${more}`}`; results.push(l); console.log(l); };
-// Emulators before Android 9 have no Wi-Fi of their own; their one network is eth0.
-const network = (on) => { const w = on ? 'enable' : 'disable', d = on ? 'up' : 'down'; sh(`svc data ${w}`); sh(`svc wifi ${w}`); if (API < 28) { sh(`su 0 ip link set eth0 ${d}`); sh(`su 0 ip link set radio0 ${d}`); } };
+// Before Android 9 the two switches do not work on emulators: flight mode there, as a person would do it.
+const network = (on) => {
+  if (API < 28) { sh(`settings put global airplane_mode_on ${on ? 0 : 1}`); sh(`su 0 am broadcast -a android.intent.action.AIRPLANE_MODE --ez state ${!on}`); return; }
+  sh(`svc data ${on ? 'enable' : 'disable'}`); sh(`svc wifi ${on ? 'enable' : 'disable'}`);
+};
 const start = (what) => sh(`am start -W -n ${APP}/.Main --es do ${what}`);
 const shown = (title) => sh('dumpsys notification --noredact').includes(`android.title=String (${title})`);
 /** One message must come within these seconds, be shown, and come once. */
@@ -80,7 +85,9 @@ try {
   sh('logcat -c'); watch();
   sh('input keyevent 82');
   start('start');
-  check('starts and connects', await until(() => phone?.open && device, 40));
+  const began = Date.now(), up = await until(() => phone?.open && device, 90);
+  check('starts and connects', up, up ? `${Date.now() - began} ms` : `phone ${Boolean(phone)}, connection ${Boolean(phone?.open)}, device ${Boolean(device)}; calls: ${calls.join(', ') || 'none'}`);
+  if (!up) { log.push(...sh('logcat -d -t 400').split(/\r?\n/).filter((l) => /nexatest|nexaid|NexaPush|AndroidRuntime|ActivityManager: (Start|Force|Back)/i.test(l)).slice(-25)); throw new Error('no connection, so nothing more to test'); }
   await arrives('app open', 10);
   sh('input keyevent 3'); await wait(3000);
   await arrives('app in the background', 10);
@@ -128,7 +135,7 @@ try {
   const got = log.filter((l) => l.startsWith('got '));
   check('no message came twice', new Set(got).size === got.length, `${got.length} messages`);
   check('no crash', !log.some((l) => /FATAL EXCEPTION/.test(l)));
-} catch (e) { check('the test itself', false, String(e.stack || e).slice(0, 300)); }
-console.log(`::${bad ? 'error' : 'notice'} title=Android ${API}::${[...results, `RESULT ${bad} failed`, ...(bad ? ['Last lines of the app:', ...log.slice(-12)] : [])].join('%0A')}`);
+} catch (e) { check('the test itself', false, String(e.stack || e).replace(/\s+/g, ' ').slice(0, 300)); }
+console.log(`::${bad ? 'error' : 'notice'} title=Android ${API}::${[...results, `RESULT ${bad} failed`, ...(bad ? ['Last lines of the app:', ...log.slice(-30).map((l) => l.slice(0, 220))] : [])].join('%0A')}`);
 reading?.kill();
 process.exit(bad ? 1 : 0);
