@@ -1,0 +1,129 @@
+// Plays NexaID and Nexa Push, drives the emulator with adb, and measures. node test.mjs APK
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { execFileSync, spawn } from 'node:child_process';
+import webpush from 'web-push';
+
+const API = Number(process.env.API), APP = 'com.nexatest.push';
+const keys = webpush.generateVAPIDKeys();
+const random = (n) => crypto.randomBytes(n).toString('base64url');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] });
+const sh = (c) => { try { return adb('shell', c); } catch (e) { return String(e.stdout || e.message); } };
+
+// --- the server ---
+let phone = null, device = null, taps = 0;
+const line = (o) => phone?.open?.write(`${JSON.stringify(o)}\n`);
+http.createServer(async (req, res) => {
+  const parts = []; for await (const c of req) parts.push(c);
+  const b = parts.length ? JSON.parse(Buffer.concat(parts).toString() || '{}') : {};
+  const answer = (status, body) => { res.writeHead(status, body ? { 'Content-Type': 'application/json' } : {}); res.end(body && JSON.stringify(body)); };
+  const call = `${req.method} ${req.url.replace('/v1/projects/p', '')}`;
+  if (call === 'GET /messaging/nexa-push-key') return answer(200, { publicKey: keys.publicKey });
+  if (call === 'POST /messaging/devices') { device = { id: b.deviceId ?? `dev_${random(6)}`, ...b.nexaPush }; return answer(201, { device: { id: device.id } }); }
+  if (req.method === 'DELETE' && /\/messaging\/devices\//.test(req.url)) { device = null; return answer(200, { deleted: true }); }
+  if (/\/opened$/.test(req.url)) { taps++; return answer(200, { counted: true }); }
+  if (call === 'POST /push/v1/phones') { phone = { secret: random(24), waiting: [], open: null }; return answer(201, { phone: phone.secret }); }
+  if (!phone || req.headers.authorization !== `Bearer ${phone.secret}`) return answer(401, { error: 'UNKNOWN_PHONE' });
+  if (call === 'POST /push/v1/phone/apps') { phone.token = b.token; return answer(200, { endpoint: `http://10.0.2.2:8788/push/p/${random(40)}` }); }
+  if (call === 'DELETE /push/v1/phone') { phone.open?.end(); phone = null; return answer(204); }
+  if (call === 'POST /push/v1/phone/acks') { for (const m of phone.waiting) if (b.ids.includes(m.id)) m.done(Date.now() - m.sent); phone.waiting = phone.waiting.filter((m) => !b.ids.includes(m.id)); return answer(204); }
+  if (call === 'GET /push/v1/phone/messages') {
+    const mine = phone;
+    phone.open?.end();
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+    phone.open = res;
+    res.on('close', () => { if (mine.open === res) mine.open = null; });
+    line({ t: 'hello', pingSeconds: 240 });
+    for (const m of phone.waiting) line(m.line);
+    return;
+  }
+  answer(404, { error: 'NOT_FOUND' });
+}).listen(8788, '0.0.0.0');
+
+let n = 0;
+/** Encrypted as NexaID does it. Gives a promise with the time until the phone confirmed it. */
+function send() {
+  const title = `m${++n}`, id = random(16);
+  const { body } = webpush.generateRequestDetails({ endpoint: 'https://x.test/p', keys: { p256dh: device.p256dh, auth: device.auth } }, JSON.stringify({ id: `push_${title}`, title, body: 'नमस्ते', link: `https://x.test/${title}`, tag: title, data: {} }), { vapidDetails: { subject: 'https://x.test', ...keys }, contentEncoding: 'aes128gcm' });
+  let done; const time = new Promise((r) => { done = r; });
+  const m = { id, sent: Date.now(), done, line: { t: 'message', id, app: phone.token, urgency: 'high', at: Date.now(), body: body.toString('base64') } };
+  phone.waiting.push(m); line(m.line);
+  return { title, time };
+}
+
+// --- the phone ---
+const log = [];
+let reading = null;
+function watch() { reading?.kill(); reading = spawn('adb', ['logcat', '-v', 'raw', '-s', 'NEXATEST:I', 'nexaid:I', 'AndroidRuntime:E']); reading.stdout.on('data', (d) => { for (const l of String(d).split(/\r?\n/)) if (l && !l.startsWith('---')) { log.push(l); console.log('   ', l); } }); }
+const until = async (f, seconds) => { for (const end = Date.now() + seconds * 1000; Date.now() < end; await wait(100)) { const v = f(); if (v) return v; } return f(); };
+let bad = 0;
+const check = (what, ok, more = '') => { if (!ok) bad++; console.log(`::${ok ? 'notice' : 'error'} title=Android ${API}::${ok ? 'PASS' : 'FAIL'} ${what}${more && `: ${more}`}`); };
+const start = (what) => sh(`am start -W -n ${APP}/.Main --es do ${what}`);
+const shown = (title) => sh('dumpsys notification --noredact').includes(`android.title=String (${title})`);
+/** One message must come within these seconds, be shown, and come once. */
+async function arrives(what, seconds) {
+  const m = send(), ms = await Promise.race([m.time, wait(seconds * 1000).then(() => null)]);
+  await wait(300);
+  check(what, ms !== null && shown(m.title), ms === null ? `not in ${seconds} s` : `${ms} ms${shown(m.title) ? '' : ', but it is not shown'}`);
+  if (ms === null) phone.waiting = [];
+  return m;
+}
+
+try {
+  adb('install', '-r', process.argv[2]);
+  if (API >= 33) sh(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`);
+  sh('logcat -c'); watch();
+  sh('input keyevent 82');
+  start('start');
+  check('starts and connects', await until(() => phone?.open && device, 40));
+  await arrives('app open', 10);
+  sh('input keyevent 3'); await wait(3000);
+  await arrives('app in the background', 10);
+  // Swiped away from the list of apps.
+  const task = /taskId=(\d+): com\.nexatest\.push/.exec(sh('am stack list'))?.[1];
+  if (task) { sh(`am ${API >= 31 ? 'stack remove' : 'stack remove'} ${task}`); await wait(5000); }
+  await until(() => phone.open, 20);
+  await arrives('app swiped away', 20);
+  sh('input keyevent 223'); await wait(2000);
+  const pid = sh(`pidof ${APP}`).trim();
+  sh(`su 0 kill -9 ${pid}`);
+  check('Android starts the ended process again', await until(() => phone.open && sh(`pidof ${APP}`).trim() !== pid && sh(`pidof ${APP}`).trim(), 90));
+  await arrives('after the process was ended', 20);
+
+  sh('dumpsys battery unplug'); sh('dumpsys deviceidle enable'); await wait(1000);
+  const doze = sh('dumpsys deviceidle force-idle').trim(); await wait(15_000);
+  await arrives(`deep sleep (doze), screen off [${sh('dumpsys deviceidle get deep').trim() || doze}]`, 30);
+  sh('dumpsys deviceidle unforce');
+  if (API >= 28) { sh('cmd power set-mode 1'); sh(`am set-standby-bucket ${APP} rare`); await wait(5000); await arrives('battery saver on, app rarely used', 30); sh('cmd power set-mode 0'); }
+  sh('dumpsys battery reset');
+
+  // No network for a while: everything comes afterwards, in order, once.
+  sh('svc wifi disable'); sh('svc data disable'); await wait(20_000);
+  const missed = [send(), send(), send()];
+  sh('svc data enable'); sh('svc wifi enable');
+  const from = Date.now();
+  const all = await Promise.race([Promise.all(missed.map((m) => m.time)), wait(90_000).then(() => null)]);
+  const order = log.filter((l) => l.startsWith('got ')).slice(-3).join();
+  check('three messages from the time without network', all && order === missed.map((m) => `got ${m.title}`).join(), all ? `${Date.now() - from} ms after the network was switched on` : 'not in 90 s');
+
+  // A restart of the phone. The app is not opened.
+  phone.open?.destroy(); const before = log.length;
+  reading.kill(); adb('reboot'); await wait(15_000);
+  await until(() => sh('getprop sys.boot_completed').trim() === '1', 240); watch(); sh('input keyevent 82');
+  check('connects by itself after a restart of the phone', await until(() => phone.open, 150));
+  await arrives('after a restart, app not opened', 20);
+
+  // The tap opens the app and is counted once.
+  sh(`am start -W -n ${APP}/.Main --es nexa_message_id push_m1 --es nexa_link https://x.test/m1`);
+  check('a tap is counted, and gives the link', await until(() => taps === 1 && log.slice(before).includes('link https://x.test/m1'), 20));
+
+  start('stop');
+  check('stop: nothing is left', await until(() => !phone && !device && !/NexaPushService/.test(sh(`dumpsys activity services ${APP}`)), 20));
+  const got = log.filter((l) => l.startsWith('got '));
+  check('no message came twice', new Set(got).size === got.length, `${got.length} messages`);
+  check('no crash', !log.some((l) => /FATAL EXCEPTION/.test(l)));
+} catch (e) { check('the test itself', false, String(e.stack || e).slice(0, 300)); }
+console.log(`::notice title=Android ${API}::RESULT ${bad} failed`);
+reading?.kill();
+process.exit(bad ? 1 : 0);
