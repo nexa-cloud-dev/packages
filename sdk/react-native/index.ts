@@ -89,7 +89,8 @@ function readToken(token: string): { iat: number; exp: number } | null {
     return null;
   }
 }
-const NO_TOKEN_NEEDED = /^\/auth\/(refresh|sign|forgot|reset|verify|resend|send-otp|nexa\/|google\/)/;
+// Leaving the list of phones and reporting a tap also work when the sign-in has ended by itself.
+const NO_TOKEN_NEEDED = /^\/auth\/(refresh|sign|forgot|reset|verify|resend|send-otp|nexa\/|google\/)|^\/messaging\/(devices\/[^/]+|messages\/[^/]+\/opened)$/;
 
 /** Keep it until the app is opened again with the answer. */
 export interface NexaSignInStart {
